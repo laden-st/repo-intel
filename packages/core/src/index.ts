@@ -20,3 +20,17 @@ export {
 } from "./graph/dependencies.ts";
 export { resolveExportChain } from "./graph/exports.ts";
 export { findSymbols, type FindSymbolsOptions } from "./graph/symbols.ts";
+export { validateCitation } from "./search/citation.ts";
+export { embedPendingChunks, type EmbedOptions } from "./search/embed.ts";
+export {
+  createTransformersEmbedder,
+  type Embedder,
+  type TransformersEmbedder,
+  type TransformersEmbedderOptions,
+} from "./search/embedder.ts";
+export {
+  searchCode,
+  searchCodeHybrid,
+  type HybridSearchOptions,
+  type SearchOptions,
+} from "./search/search.ts";

@@ -32,7 +32,7 @@ export const VectorStatusSchema = z.discriminatedUnion("vectorMode", [
 export type VectorStatus = z.infer<typeof VectorStatusSchema>;
 
 export const SkipReasonSchema = z.enum([
-  /** Secret, or a directory that is never indexed (`node_modules`, `dist`, `.git`). */
+  /** Secret, or a directory that is never indexed (`node_modules`, `dist`, `.git`, `.repo-intel`). */
   "denied",
   /** Matched by a `.gitignore`. */
   "ignored",
@@ -125,16 +125,26 @@ export const CodeSymbolSchema = z.object({
 });
 export type CodeSymbol = z.infer<typeof CodeSymbolSchema>;
 
+export const ChunkKindSchema = z.enum([
+  /** Belongs to one symbol. A large symbol has several. */
+  "symbol",
+  /** Code between symbols, or several small ones. */
+  "block",
+  /** From a file without symbols. A large file has several. */
+  "file",
+]);
+export type ChunkKind = z.infer<typeof ChunkKindSchema>;
+
 export const ImportKindSchema = z.enum(["static", "dynamic", "require", "reexport"]);
 export type ImportKind = z.infer<typeof ImportKindSchema>;
 
 export const ImportResolutionSchema = z.enum([
   /** A file of this repository, indexed or not. */
   "resolved",
-  /** A package, a URL, or an alias that leads nowhere, outside the repository or to a denied file. */
+  /** A package or a URL. */
   "external",
   "builtin",
-  /** A path that leads nowhere, outside or to a denied file, or a specifier computed at runtime. */
+  /** A path or alias that leads nowhere, outside or to a denied file, or a computed specifier. */
   "unresolved",
 ]);
 export type ImportResolution = z.infer<typeof ImportResolutionSchema>;
@@ -227,3 +237,77 @@ export const ExportResolutionSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("not-found") }),
 ]);
 export type ExportResolution = z.infer<typeof ExportResolutionSchema>;
+
+export const EmbedResultSchema = z.object({
+  embedded: CountSchema,
+  /** Chunks the embedder gave no usable vector for; they are not tried again. */
+  skipped: CountSchema,
+  /** Chunks that changed or disappeared while they were embedded. */
+  discarded: CountSchema,
+  /** Chunks still without an embedding. */
+  pending: CountSchema,
+  /** Whether the vectors of another model were dropped first. */
+  reset: z.boolean(),
+});
+export type EmbedResult = z.infer<typeof EmbedResultSchema>;
+
+export const SearchHitSchema = z.object({
+  path: RepoPathSchema,
+  startLine: LineSchema,
+  endLine: LineSchema,
+  /** With its class or namespace, as in `Report.add`; null if the lines belong to no single symbol. */
+  symbolName: z.string().nullable(),
+  /** Sum of 1 / (60 + rank) over the sources that found it. Only comparable within one search. */
+  score: z.number().positive(),
+  matchedBy: z.enum(["fts", "vector", "both"]),
+  /** A few lines around the best match. */
+  snippet: z.string(),
+});
+export type SearchHit = z.infer<typeof SearchHitSchema>;
+
+export const SearchResultSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("hybrid"), hits: z.array(SearchHitSchema) }),
+  z.object({
+    mode: z.literal("fts-only"),
+    /** Why vectors were not used. */
+    vectorReason: z.string(),
+    hits: z.array(SearchHitSchema),
+  }),
+]);
+export type SearchResult = z.infer<typeof SearchResultSchema>;
+
+export const CitationRangeSchema = z.object({
+  path: z.string(),
+  startLine: z.int(),
+  endLine: z.int(),
+});
+/** `path:line`, `path:line-end` or the same as an object. */
+export const CitationInputSchema = z.union([z.string(), CitationRangeSchema]);
+export type CitationInput = z.infer<typeof CitationInputSchema>;
+
+export const CitationResultSchema = z.discriminatedUnion("valid", [
+  z.object({
+    valid: z.literal(true),
+    path: RepoPathSchema,
+    startLine: LineSchema,
+    endLine: LineSchema,
+  }),
+  z.object({
+    valid: z.literal(false),
+    code: z.enum([
+      /** Neither `path:line` nor `path:line-end`. */
+      "INVALID_FORMAT",
+      /** Absolute, leaves the repository or has forbidden characters. */
+      "INVALID_PATH",
+      /** A secret or a directory that is never indexed. */
+      "DENIED",
+      "NOT_INDEXED",
+      /** The range starts before line 1 or ends before it starts. */
+      "INVALID_RANGE",
+      /** The range ends after the last line of the file. */
+      "OUT_OF_RANGE",
+    ]),
+    reason: z.string(),
+  }),
+]);
+export type CitationResult = z.infer<typeof CitationResultSchema>;

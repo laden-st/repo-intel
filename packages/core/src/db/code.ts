@@ -1,7 +1,7 @@
 import type { ParsedFile } from "../ast/parse.ts";
 import type { ResolvedImport } from "../ast/resolve.ts";
 import type { ParsedImport } from "../ast/modules.ts";
-import type { ImportKind } from "../contracts.ts";
+import { ImportKindSchema, type ImportKind } from "../contracts.ts";
 import type { Database } from "./sqlite.ts";
 
 export interface StoredImport {
@@ -44,23 +44,17 @@ export function createCodeStore(db: Database) {
   const updateTarget = db.prepare(
     "UPDATE imports SET resolution = ?, resolved_path = ? WHERE id = ?",
   );
-  const selectState = db.prepare("SELECT value FROM index_state WHERE key = ?");
-  const upsertState = db.prepare(
-    `INSERT INTO index_state (key, value) VALUES (?, ?)
-     ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
-  );
-  const deleteState = db.prepare("DELETE FROM index_state WHERE key = ?");
 
   return {
-    /** Replaces everything stored for a file. */
+    /** Replaces everything stored for a file. Returns the ids of its symbols, in order. */
     replace(
       fileId: number,
       { symbols, imports, exports }: ParsedFile,
       locate: (entry: ParsedImport) => ResolvedImport,
-    ): void {
+    ): number[] {
       for (const statement of deletes) statement.run(fileId);
-      for (const symbol of symbols) {
-        insertSymbol.run(
+      const symbolIds = symbols.map((symbol) => {
+        const { lastInsertRowid } = insertSymbol.run(
           fileId,
           symbol.name,
           symbol.kind,
@@ -73,7 +67,8 @@ export function createCodeStore(db: Database) {
           symbol.startCol,
           symbol.endCol,
         );
-      }
+        return Number(lastInsertRowid);
+      });
       for (const entry of imports) {
         const { resolution, path } = locate(entry);
         insertImport.run(
@@ -101,6 +96,7 @@ export function createCodeStore(db: Database) {
           entry.endLine,
         );
       }
+      return symbolIds;
     },
     /** Every import whose specifier is known, in all files. */
     resolvableImports(): StoredImport[] {
@@ -109,23 +105,13 @@ export function createCodeStore(db: Database) {
         fileId: Number(row["file_id"]),
         importer: String(row["path"]),
         specifier: String(row["specifier"]),
-        kind: row["kind"] as ImportKind,
+        kind: ImportKindSchema.parse(row["kind"]),
         resolution: String(row["resolution"]),
         resolvedPath: row["resolved_path"] === null ? null : String(row["resolved_path"]),
       }));
     },
     updateTarget(importId: number, { resolution, path }: ResolvedImport): void {
       updateTarget.run(resolution, path, importId);
-    },
-    readState(key: string): string | undefined {
-      const row = selectState.get(key);
-      return row && String(row["value"]);
-    },
-    writeState(key: string, value: string): void {
-      upsertState.run(key, value);
-    },
-    clearState(key: string): void {
-      deleteState.run(key);
     },
   };
 }

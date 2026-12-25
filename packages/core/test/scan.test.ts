@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
+import fs, {
+  appendFileSync,
   chmodSync,
   readFileSync,
   renameSync,
@@ -9,6 +10,7 @@ import {
   symlinkSync,
   utimesSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -261,6 +263,7 @@ test("never reads .env files, keys or denied directories", (t) => {
   writeRepoFile(repo, "node_modules/pkg/index.js", "module.exports = 'canary-node-modules';\n");
   writeRepoFile(repo, "dist/index.js", "export const canary = 'canary-dist';\n");
   writeRepoFile(repo, ".git/hooks/hook.js", "// canary-git\n");
+  writeRepoFile(repo, ".repo-intel/note.ts", "// canary-index\n");
   writeRepoFile(repo, ".env.ts", "export const canary = 'canary-env-ts';\n");
   writeRepoFile(repo, "certs/server.key", "canary-key\n");
   const header = "-----BEGIN RSA PRIVATE KEY-----";
@@ -276,6 +279,7 @@ test("never reads .env files, keys or denied directories", (t) => {
     ".env",
     ".env.ts",
     ".git",
+    ".repo-intel",
     "certs/server.key",
     "dist",
     "node_modules",
@@ -303,6 +307,51 @@ test("skips binary, minified and oversized files, and drops them if they were in
   assert.deepEqual(skippedPaths(result, "too-large"), ["src/huge.ts"]);
   assert.equal(result.removed, 1);
   assert.deepEqual(storedPaths(), FIXTURE_SOURCES);
+});
+
+test("a file that grows past the limit while it is read is skipped", (t) => {
+  const { repo, scan } = setUp(t);
+  const target = join(openRepoRoot(repo).path, "src", "types.ts");
+  const { readFileSync: original } = fs;
+  t.mock.method(fs, "readFileSync", (path: string, ...rest: never[]) => {
+    if (path === target) appendFileSync(target, "// filler line\n".repeat(150_000));
+    return original(path, ...rest);
+  });
+  syncBuiltinESMExports();
+  onCleanup(t, () => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  assert.deepEqual(skippedPaths(scan(), "too-large"), ["src/types.ts"]);
+});
+
+test("the tree state follows the content of resolver configurations, not their timestamps", (t) => {
+  const { repo, db } = setUp(t);
+  const root = openRepoRoot(repo);
+  const treeState = () => {
+    let state = "";
+    const finish = (value: string) => {
+      state = value;
+      return [];
+    };
+    scanRepo({ db, root, indexer: { ...createRecordingIndexer(), finish } });
+    return state;
+  };
+  writeRepoFile(repo, "tsconfig.base.json", '{ "a": 1 }');
+  writeRepoFile(repo, "data.json", "{}");
+  const before = treeState();
+  assert.equal(treeState(), before);
+
+  // Same content, new timestamps: this must not cost a new resolution of every import.
+  ageFiles(repo, ["tsconfig.json", "tsconfig.base.json", "package.json"]);
+  assert.equal(treeState(), before);
+  // Same length, other content: timestamps can be equal if both edits fall into one clock tick.
+  writeRepoFile(repo, "tsconfig.base.json", '{ "a": 2 }');
+  const edited = treeState();
+  assert.notEqual(edited, before);
+  ageFiles(repo, ["data.json"]);
+  assert.notEqual(treeState(), edited, "other JSON files count with their stat data");
 });
 
 test("follows .gitignore files at every level", (t) => {

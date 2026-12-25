@@ -19,8 +19,8 @@ const RESOLVE_OPTIONS: NapiResolveOptions = {
   nodePath: false,
 };
 
-/** `./x`, `..`, `/x`, `C:/x` and their backslash forms: never the name of a package. */
-const PATH_SPECIFIER = /^(?:\.{0,2}(?:[\\/]|$)|[A-Za-z]:[\\/])/;
+/** `./x`, `..`, `/x`, `C:/x`, `C:x` and their backslash forms: never the name of a package. */
+const PATH_SPECIFIER = /^(?:\.{0,2}(?:[\\/]|$)|[A-Za-z]:)/;
 /** `https://…`, `npm:…`, `virtual:…`. A single letter would be a Windows drive. */
 const URL_SPECIFIER = /^[a-z][a-z\d+.-]+:/i;
 
@@ -65,24 +65,33 @@ export function createImportResolver(root: RepoRoot): ImportResolver {
 
   /**
    * The closest `tsconfig.json` of the directory, up to the root. The resolver can discover it by
-   * itself, but it would go on above the root.
+   * itself, but it would go on above the root. A broken one still ends the search: the aliases of a
+   * directory above belong to another project.
    */
   function configFor(directory: string): string | undefined {
     if (configs.has(directory)) return configs.get(directory);
     const own = posix.join(directory, "tsconfig.json");
+    const state = inspectConfig(own);
     let config: string | undefined;
-    if (confine(join(root.path, own)) !== undefined && isLoadable(own)) config = own;
-    else if (directory !== ".") config = configFor(posix.dirname(directory));
+    if (state === "usable") config = own;
+    else if (state === "missing" && directory !== ".") config = configFor(posix.dirname(directory));
+    else if (state === "broken") brokenConfigs.add(own);
     configs.set(directory, config);
     return config;
   }
 
-  /** With a `tsconfig.json` that cannot be parsed, the resolver fails on every import. */
-  function isLoadable(config: string): boolean {
+  function inspectConfig(config: string): "usable" | "missing" | "broken" {
     const file = join(root.path, config);
+    try {
+      resolveInRepo(root, file);
+    } catch (error) {
+      if (!(error instanceof PathError)) throw error;
+      // It can also be a link that leads outside.
+      return error.code === "NOT_FOUND" ? "missing" : "broken";
+    }
+    // With a file that cannot be parsed, the resolver fails on every import.
     const { path } = factoryFor(config, "import").resolveFileSync(file, "./tsconfig.json");
-    if (path === undefined) brokenConfigs.add(config);
-    return path !== undefined;
+    return path === undefined ? "broken" : "usable";
   }
 
   /** The repository path of a file, or undefined if it may not be reported. */
@@ -112,7 +121,8 @@ export function createImportResolver(root: RepoRoot): ImportResolver {
     }
 
     const condition = kind === "require" ? "require" : "import";
-    const factory = factoryFor(configFor(posix.dirname(importer)), condition);
+    const config = configFor(posix.dirname(importer));
+    const factory = factoryFor(config, condition);
     const found = factory.resolveFileSync(file, request).path;
     if (found !== undefined) {
       if (relativeInside(root.path, found)?.split("/").includes("node_modules")) {
@@ -122,13 +132,33 @@ export function createImportResolver(root: RepoRoot): ImportResolver {
       if (path !== undefined) return { resolution: "resolved", path };
     }
     // `#name` is defined by the package.json of the importing package itself.
-    return unlocated(isPath || specifier.startsWith("#") ? "unresolved" : "external");
+    const isOwn =
+      isPath ||
+      specifier.startsWith("#") ||
+      (config !== undefined && isAlias(factory, file, specifier));
+    return unlocated(isOwn ? "unresolved" : "external");
   }
 
   return {
     resolve: resolveImport,
     brokenConfigs: () => [...brokenConfigs].toSorted(),
   };
+}
+
+/** Whether `paths` in the `tsconfig.json` that applies to the file declare this specifier. */
+function isAlias(factory: ResolverFactory, file: string, specifier: string): boolean {
+  const paths = factory.findTsconfigSync(file)?.tsconfig.compilerOptions.paths ?? {};
+  return Object.keys(paths).some((pattern) => {
+    // A lone `*` is a fallback for packages without types, not an alias.
+    if (pattern === "*") return false;
+    const star = pattern.indexOf("*");
+    if (star === -1) return specifier === pattern;
+    return (
+      specifier.length >= pattern.length - 1 &&
+      specifier.startsWith(pattern.slice(0, star)) &&
+      specifier.endsWith(pattern.slice(star + 1))
+    );
+  });
 }
 
 function unlocated(resolution: Exclude<ImportResolution, "resolved">): ResolvedImport {

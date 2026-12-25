@@ -12,11 +12,14 @@ import {
   ScanResultSchema,
   scanRepo,
   type Database,
+  type Embedder,
   type FileIndexer,
   type RepoRoot,
   type ScanResult,
   type SourceFile,
+  type VectorStatus,
 } from "../src/index.ts";
+import { toQueryTerms } from "../src/search/terms.ts";
 
 export const FIXTURE = join(import.meta.dirname, "../../../fixtures/sample-ts-repo");
 
@@ -65,19 +68,61 @@ export function createRepo(t: TestContext, files: Record<string, string>): strin
 export interface IndexedRepo {
   root: RepoRoot;
   db: Database;
+  vectors: VectorStatus;
   indexer: FileIndexer;
   scan(): ScanResult;
 }
 
 /** Scans a repository with the real indexer into an in-memory database. */
-export function indexRepo(t: TestContext, repo: string): IndexedRepo {
-  const { db } = openDatabase(":memory:", { vectorExtension: false });
+export function indexRepo(
+  t: TestContext,
+  repo: string,
+  { withVectors = false }: { withVectors?: boolean } = {},
+): IndexedRepo {
+  const { db, vectors } = openDatabase(":memory:", withVectors ? {} : { vectorExtension: false });
   onCleanup(t, () => db.close());
   const root = openRepoRoot(repo);
   const indexer = createCoreIndexer(db, root);
   const scan = () => ScanResultSchema.parse(scanRepo({ db, root, indexer }));
   scan();
-  return { root, db, indexer, scan };
+  return { root, db, vectors, indexer, scan };
+}
+
+/** Words that the fake embedder treats as one, for matches that full-text search cannot find. */
+const SYNONYMS = new Map([["erase", "delete"]]);
+
+export interface FakeEmbedder extends Embedder {
+  /** Every text it was given, in order. */
+  inputs: string[];
+}
+
+/**
+ * Counts words, so that texts with common words are close. Like the real one, it returns views of one
+ * tensor per batch.
+ */
+export function createFakeEmbedder(model = "fake", dimensions = 384): FakeEmbedder {
+  const inputs: string[] = [];
+  return {
+    model,
+    dimensions,
+    dtype: "q8",
+    inputs,
+    async embed(texts) {
+      inputs.push(...texts);
+      const tensor = new Float32Array(texts.length * dimensions);
+      for (const [row, text] of texts.entries()) {
+        for (const term of ["", ...toQueryTerms(text)]) {
+          let hash = 7;
+          for (const character of SYNONYMS.get(term) ?? term) {
+            hash = (hash * 31 + (character.codePointAt(0) ?? 0)) % 1_000_003;
+          }
+          const index = row * dimensions + (hash % dimensions);
+          tensor[index] = (tensor[index] ?? 0) + (term === "" ? 0.01 : 1);
+        }
+      }
+      return texts.map((_, row) => tensor.subarray(row * dimensions, (row + 1) * dimensions));
+    },
+  };
 }
 
 /**

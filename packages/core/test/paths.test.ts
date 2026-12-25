@@ -71,6 +71,8 @@ test("rejects secrets and directories that are never indexed", () => {
     "certs/server.pem",
     "id_rsa",
     ".git/config",
+    ".repo-intel/index.db",
+    ".Repo-Intel",
     "node_modules/zod/index.js",
     "dist/index.js",
   ]) {

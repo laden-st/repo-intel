@@ -7,7 +7,7 @@ import { createFileStore, type FileStamp, type KnownFile } from "../db/files.ts"
 import type { Database } from "../db/sqlite.ts";
 import { createTransactionBatch, withTransaction } from "../db/transaction.ts";
 import type { RepoRoot } from "./paths.ts";
-import { inspectContent, MAX_FILE_BYTES } from "./policy.ts";
+import { inspectContent, isResolverConfig, MAX_CONFIG_BYTES, MAX_FILE_BYTES } from "./policy.ts";
 import { isNotFound, unreadable, walkRepo, type FoundFile, type WalkEntry } from "./walk.ts";
 
 /**
@@ -39,8 +39,8 @@ export interface FileIndexer {
   /**
    * Called after the last file, in the transaction that removes the deleted ones, unless the scan
    * was aborted. `treeState` is different from the previous scan if any file was added, removed or
-   * renamed, or if a JSON file was modified: imports may then lead elsewhere, even in files that
-   * were not parsed.
+   * renamed, or if a JSON file changed: imports may then lead elsewhere, even in files that were not
+   * parsed.
    */
   finish?(treeState: string): ScanWarning[];
 }
@@ -113,6 +113,10 @@ export function scanRepo({ db, root, indexer }: ScanOptions): ScanResult {
     if (mayHoldFiles) unreadablePrefixes.push(`${skipped.path}/`);
   }
 
+  function skipTooLarge(path: string, size: number): void {
+    skip({ path, reason: "too-large", detail: `${size} bytes` });
+  }
+
   function isUnreadable(path: string): boolean {
     return (
       unreadablePaths.has(path) || unreadablePrefixes.some((prefix) => path.startsWith(prefix))
@@ -128,7 +132,7 @@ export function scanRepo({ db, root, indexer }: ScanOptions): ScanResult {
       return;
     }
     if (stats.size > MAX_FILE_BYTES) {
-      skip({ path, reason: "too-large", detail: `${stats.size} bytes` });
+      skipTooLarge(path, stats.size);
       return;
     }
 
@@ -144,6 +148,11 @@ export function scanRepo({ db, root, indexer }: ScanOptions): ScanResult {
       content = readFileSync(absolutePath);
     } catch (error) {
       if (!isNotFound(error)) skip(unreadable(path, error));
+      return;
+    }
+    if (content.length > MAX_FILE_BYTES) {
+      // It has grown since its size was read.
+      skipTooLarge(path, content.length);
       return;
     }
     const contentHash = createHash("sha256").update(content).digest("hex");
@@ -195,19 +204,27 @@ function isProvablyUnchanged(previous: KnownFile, stats: Stats): boolean {
   );
 }
 
-/** Every path counts, and the stat data of JSON files: `tsconfig.json`, `package.json` and so on. */
+/**
+ * Every path counts. So does the content of `tsconfig*.json` and `package.json`: two edits of the same
+ * length can share all timestamps. Other JSON files, which a `tsconfig.json` may extend, count with
+ * their stat data, since a repository can hold thousands of them.
+ */
 function recordTreeState(treeState: Hash, root: RepoRoot, entry: WalkEntry): void {
   if (entry.kind === "skipped") {
     treeState.update(`${entry.skipped.reason}\0${entry.skipped.path}\0`);
     return;
   }
   treeState.update(`${entry.path}\0`);
-  if (entry.kind === "unsupported" && entry.path.toLowerCase().endsWith(".json")) {
-    try {
-      const { size, mtimeMs, ctimeMs } = lstatSync(join(root.path, entry.path));
+  if (entry.kind !== "unsupported" || !entry.path.toLowerCase().endsWith(".json")) return;
+  try {
+    const file = join(root.path, entry.path);
+    const { size, mtimeMs, ctimeMs } = lstatSync(file);
+    if (isResolverConfig(entry.path) && size <= MAX_CONFIG_BYTES) {
+      treeState.update(createHash("sha256").update(readFileSync(file)).digest());
+    } else {
       treeState.update(`${size}\0${mtimeMs}\0${ctimeMs}\0`);
-    } catch {
-      treeState.update("unreadable\0");
     }
+  } catch {
+    treeState.update("unreadable\0");
   }
 }

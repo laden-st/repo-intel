@@ -74,6 +74,47 @@ const MIGRATIONS = [
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   ) STRICT;`,
+
+  // `chunks_vec` is not here: it needs sqlite-vec, and an index has to work without it.
+  `CREATE TABLE chunks (
+    -- AUTOINCREMENT, because an id must not be used twice: while sqlite-vec is not loaded, the vector
+    -- of a deleted chunk stays behind and would then belong to another chunk.
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    file_id INTEGER NOT NULL REFERENCES files (id) ON DELETE CASCADE,
+    symbol_id INTEGER REFERENCES symbols (id) ON DELETE SET NULL,
+    kind TEXT NOT NULL,
+    name TEXT,
+    start_line INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    -- Of context and text.
+    content_hash TEXT NOT NULL,
+    context TEXT NOT NULL,
+    text TEXT NOT NULL,
+    embed_status TEXT NOT NULL DEFAULT 'pending',
+    embed_model TEXT,
+    CHECK (1 <= start_line AND start_line <= end_line),
+    CHECK (embed_status IN ('pending', 'done', 'skipped')),
+    CHECK ((embed_status = 'pending') = (embed_model IS NULL))
+  ) STRICT;
+  CREATE INDEX chunks_file_id ON chunks (file_id);
+  -- Without it, deleting a symbol would scan all chunks for ON DELETE SET NULL.
+  CREATE INDEX chunks_symbol_id ON chunks (symbol_id);
+  CREATE INDEX chunks_content_hash ON chunks (content_hash);
+  CREATE INDEX chunks_embed_status ON chunks (embed_status);
+
+  -- Contentless: the indexed text has more words than the chunk, and a deletion needs only the id.
+  CREATE VIRTUAL TABLE chunks_fts USING fts5 (
+    name, path, body,
+    content = '', contentless_delete = 1,
+    tokenize = "unicode61 remove_diacritics 2 tokenchars '_$'"
+  );
+  -- Also fires when the chunk goes with its file.
+  CREATE TRIGGER chunks_delete AFTER DELETE ON chunks BEGIN
+    DELETE FROM chunks_fts WHERE rowid = old.id;
+  END;
+  CREATE TRIGGER chunks_immutable BEFORE UPDATE OF content_hash, context, text ON chunks BEGIN
+    SELECT RAISE(ABORT, 'The content of a chunk cannot change: delete it and insert another');
+  END;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

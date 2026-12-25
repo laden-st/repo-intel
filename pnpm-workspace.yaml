@@ -1,5 +1,10 @@
 packages:
   - "packages/*"
 
+# Neither is needed: onnxruntime-node ships its CPU binaries, the script only downloads CUDA.
+allowBuilds:
+  onnxruntime-node: false
+  protobufjs: false
+
 # Refuse to install on a Node version below `engines.node`.
 engineStrict: true

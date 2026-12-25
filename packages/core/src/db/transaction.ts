@@ -8,9 +8,7 @@ export function withTransaction<T>(db: Database, fn: () => T): T {
   db.exec("BEGIN IMMEDIATE");
   try {
     const result = fn();
-    if (result instanceof Promise) {
-      throw new TypeError("withTransaction() needs a synchronous callback");
-    }
+    assertSynchronous(result);
     db.exec("COMMIT");
     return result;
   } catch (error) {
@@ -20,8 +18,13 @@ export function withTransaction<T>(db: Database, fn: () => T): T {
   }
 }
 
+/** What an async callback does after its first `await` would happen outside the transaction. */
+function assertSynchronous(result: unknown): void {
+  if (result instanceof Promise) throw new TypeError("A transaction needs a synchronous callback");
+}
+
 export interface TransactionBatch {
-  /** Runs `fn` atomically: when it throws, only its own changes are undone. */
+  /** Runs `fn` atomically: when it throws, only its own changes are undone. It must be synchronous. */
   run<T>(fn: () => T): T;
   /** Commits what has been done so far if the current transaction is old enough. */
   commitIfDue(): void;
@@ -51,6 +54,7 @@ export function createTransactionBatch(db: Database, maxDurationMs: number): Tra
       db.exec("SAVEPOINT unit");
       try {
         const result = fn();
+        assertSynchronous(result);
         db.exec("RELEASE unit");
         return result;
       } catch (error) {

@@ -115,9 +115,12 @@ test("never resolves to a path outside the repository or to a denied file", (t) 
   assert.deepEqual(resolve("\\\\server\\share\\secret"), UNRESOLVED);
   assert.deepEqual(resolve("../.env"), UNRESOLVED);
   assert.deepEqual(resolve("../dist/index.js"), UNRESOLVED);
-  assert.deepEqual(resolve("@out/secret"), EXTERNAL);
-  assert.deepEqual(resolve("@env"), EXTERNAL);
-  assert.deepEqual(resolve("@dist"), EXTERNAL);
+  assert.deepEqual(resolve("@out/secret"), UNRESOLVED);
+  assert.deepEqual(resolve("@env"), UNRESOLVED);
+  assert.deepEqual(resolve("@dist"), UNRESOLVED);
+  for (const drive of ["C:secret.ts", "D:secret.ts", "Z:x"]) {
+    assert.deepEqual(resolve(drive), UNRESOLVED, drive);
+  }
   assert.deepEqual(resolve("pkg"), EXTERNAL);
   assert.deepEqual(resolve("../node_modules/pkg/index.js"), EXTERNAL);
   assert.deepEqual(resolve("./alias/b"), file("src/inner/b.ts"), "stored under its real path");
@@ -135,6 +138,46 @@ test("uses the closest tsconfig.json, but none from above the root", (t) => {
 
   assert.deepEqual(resolverFor(repo, "a.ts")("@x"), EXTERNAL);
   assert.deepEqual(resolverFor(repo, "packages/p/src/b.ts")("@x"), file("packages/p/own.ts"));
+});
+
+test("tells a broken alias from a missing package", (t) => {
+  const repo = createRepo(t, {
+    "tsconfig.json": '{ "extends": "./base.json" }',
+    "base.json": JSON.stringify({
+      compilerOptions: {
+        paths: { "@app/*": ["./src/*"], "~exact": ["./no.ts"], "*": ["./types/*"] },
+      },
+    }),
+    "src/a.ts": "",
+  });
+  const resolve = resolverFor(repo, "src/a.ts");
+  assert.deepEqual(resolve("@app/a"), file("src/a.ts"));
+  assert.deepEqual(resolve("@app/missing"), UNRESOLVED);
+  assert.deepEqual(resolve("~exact"), UNRESOLVED);
+  assert.deepEqual(resolve("~exactly"), EXTERNAL);
+  assert.deepEqual(resolve("@app"), EXTERNAL);
+  assert.deepEqual(resolve("missing-package"), EXTERNAL, "the pattern * is not an alias");
+});
+
+test("a broken nested tsconfig.json does not let the aliases of the root in", (t) => {
+  const repo = createRepo(t, {
+    "tsconfig.json": aliasConfig("./root.ts"),
+    "root.ts": "",
+    "broken/tsconfig.json": "{ broken",
+    "broken/deep/a.ts": "",
+    "linked/a.ts": "",
+    "plain/a.ts": "",
+  });
+  const outside = createTempDirectory(t);
+  writeRepoFile(outside, "tsconfig.json", aliasConfig("./root.ts"));
+  // A directory link in place of the file: it leads outside, and needs no privileges on Windows.
+  symlinkSync(outside, join(repo, "linked/tsconfig.json"), "junction");
+
+  const resolver = createImportResolver(openRepoRoot(repo));
+  assert.deepEqual(resolver.resolve("plain/a.ts", "@x", "static"), file("root.ts"));
+  assert.deepEqual(resolver.resolve("broken/deep/a.ts", "@x", "static"), EXTERNAL);
+  assert.deepEqual(resolver.resolve("linked/a.ts", "@x", "static"), EXTERNAL);
+  assert.deepEqual(resolver.brokenConfigs(), ["broken/tsconfig.json", "linked/tsconfig.json"]);
 });
 
 test("follows project references, file by file", (t) => {

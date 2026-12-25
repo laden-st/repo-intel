@@ -8,6 +8,11 @@ export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 /** A `.gitignore` above this size is treated as unreadable. */
 export const MAX_GITIGNORE_BYTES = 1024 * 1024;
 
+/** Changes in a resolver configuration above this size are recognized by its stat data only. */
+export const MAX_CONFIG_BYTES = 1024 * 1024;
+
+const RESOLVER_CONFIG = /(?:^|\/)(?:tsconfig[^/]*|package)\.json$/;
+
 const BINARY_SNIFF_BYTES = 8000;
 const MINIFIED_AVERAGE_LINE_LENGTH = 300;
 
@@ -15,6 +20,8 @@ const DENIED_NAMES = new Set([
   "node_modules",
   "dist",
   ".git",
+  // The default place of the index itself.
+  ".repo-intel",
   ".npmrc",
   ".netrc",
   "_netrc",
@@ -72,6 +79,11 @@ function trimWindowsSuffix(name: string): string {
 
 export function isDeniedPath(repoPath: string): boolean {
   return repoPath.split("/").some(isDeniedName);
+}
+
+/** Whether the content of this file decides how imports resolve. */
+export function isResolverConfig(repoPath: string): boolean {
+  return RESOLVER_CONFIG.test(repoPath.toLowerCase());
 }
 
 /** The language of a file worth indexing. Declaration files describe code that lives elsewhere. */

@@ -1,7 +1,7 @@
 import type { VectorStatus } from "../contracts.ts";
 import { migrate } from "./migrations.ts";
 import { Database } from "./sqlite.ts";
-import { loadVectorExtension } from "./vector.ts";
+import { attachVectorTable, loadVectorExtension } from "./vector.ts";
 
 export interface OpenDatabaseOptions {
   /** `false` disables vector search; a string overrides the path of the bundled `sqlite-vec`. */
@@ -32,6 +32,7 @@ export function openDatabase(
       db.enableLoadExtension(false);
     }
     migrate(db);
+    if (vectors.vectorMode === "available") attachVectorTable(db);
     return { db, vectors };
   } catch (error) {
     db.close();

@@ -1,0 +1,90 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+
+import type { EmbeddingSpace } from "../db/vector.ts";
+
+/** Turns texts into vectors. Tests use a deterministic one that needs no model. */
+export interface Embedder extends EmbeddingSpace {
+  /** One vector of `dimensions` per text, in order. */
+  embed(texts: readonly string[]): Promise<Float32Array[]>;
+}
+
+export interface TransformersEmbedder extends Embedder {
+  /** Frees the memory of the model. */
+  dispose(): Promise<void>;
+}
+
+export interface TransformersEmbedderOptions {
+  /** Where models are kept. Default: `~/.cache/repo-intel/models`. */
+  cacheDir?: string;
+  /** Never use the network; fails if the model is not in `cacheDir`. */
+  offline?: boolean;
+}
+
+/**
+ * The export by `onnx-community` has no `q8` file. The revision is pinned, because vectors of two
+ * versions of a model must not be mixed.
+ */
+const MODEL = "Xenova/all-MiniLM-L6-v2";
+const REVISION = "751bff37182d3f1213fa05d7196b954e230abad9";
+const DIMENSIONS = 384;
+const DTYPE = "q8";
+const TASK = "feature-extraction";
+const MODEL_FILES = [
+  "config.json",
+  "tokenizer.json",
+  "tokenizer_config.json",
+  "onnx/model_quantized.onnx",
+];
+
+/**
+ * Loads `all-MiniLM-L6-v2` for the CPU, downloading about 23 MB on first use. The library and its ONNX
+ * runtime are imported here and nowhere else, so that nothing pays for them without vectors.
+ */
+export async function createTransformersEmbedder({
+  cacheDir = join(homedir(), ".cache", "repo-intel", "models"),
+  offline = false,
+}: TransformersEmbedderOptions = {}): Promise<TransformersEmbedder> {
+  // Where the library puts this revision.
+  const directory = resolve(cacheDir, MODEL, REVISION);
+  const isCached = MODEL_FILES.every((file) => existsSync(join(directory, file)));
+  if (offline && !isCached) {
+    throw new Error(
+      `${MODEL} is not in ${cacheDir}. Create the embedder once without "offline" to download it.`,
+    );
+  }
+
+  const { env, pipeline } = await import("@huggingface/transformers");
+  // Whatever `cache_dir` says, a download also leaves a copy of config.json here. The default is a
+  // directory inside node_modules.
+  env.cacheDir = resolve(cacheDir);
+  // A model in the cache is opened by its directory. By its name, the library (4.3.2) looks for the
+  // tokenizer without regard to `cache_dir`, `revision` and `local_files_only`: it asks the network
+  // on every start, or goes on without a tokenizer.
+  const extract = isCached
+    ? await pipeline(TASK, directory, { dtype: DTYPE, device: "cpu", local_files_only: true })
+    : await pipeline(TASK, MODEL, {
+        dtype: DTYPE,
+        device: "cpu",
+        cache_dir: cacheDir,
+        revision: REVISION,
+      });
+  return {
+    model: `${MODEL}@${REVISION}`,
+    dimensions: DIMENSIONS,
+    dtype: DTYPE,
+    async embed(texts) {
+      if (texts.length === 0) return [];
+      // By default the pipeline returns one vector per token, not normalized.
+      const { data } = await extract([...texts], { pooling: "mean", normalize: true });
+      if (!(data instanceof Float32Array) || data.length !== texts.length * DIMENSIONS) {
+        throw new Error(`${MODEL} returned ${data.length} values for ${texts.length} texts`);
+      }
+      return texts.map((_, i) => data.slice(i * DIMENSIONS, (i + 1) * DIMENSIONS));
+    },
+    async dispose() {
+      await extract.dispose();
+    },
+  };
+}

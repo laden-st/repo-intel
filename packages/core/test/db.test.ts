@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { SCHEMA_VERSION } from "../src/db/migrations.ts";
 import { createTransactionBatch, withTransaction } from "../src/db/transaction.ts";
 import { toVectorBlob, toVectorRowId } from "../src/db/vector.ts";
-import { openDatabase, VectorStatusSchema } from "../src/index.ts";
+import { openDatabase, VectorStatusSchema, type Database } from "../src/index.ts";
 import { createTempDirectory, onCleanup } from "./helpers.ts";
 
 test("creates the schema once and keeps data when the file is reopened", (t) => {
@@ -39,21 +39,52 @@ test("refuses an index with an invalid version", (t) => {
   assert.throws(() => openDatabase(location), /version -1 is not valid/);
 });
 
+/** Takes a new index back to an earlier version of the schema. */
+function downgrade(db: Database, version: 1 | 2): void {
+  db.exec("DROP TABLE chunks_fts; DROP TABLE chunks; PRAGMA user_version = 2;");
+  if (version === 2) return;
+  db.exec(`
+    DROP TABLE symbols; DROP TABLE imports; DROP TABLE exports; DROP TABLE index_state;
+    PRAGMA user_version = 1;
+  `);
+}
+
 test("upgrades a version 1 index and keeps its files", (t) => {
   const location = join(createTempDirectory(t), "index.db");
   const { db: old } = openDatabase(location);
+  downgrade(old, 1);
   old.exec(`
-    DROP TABLE symbols; DROP TABLE imports; DROP TABLE exports; DROP TABLE index_state;
     INSERT INTO files VALUES (7, 'src/a.ts', 'typescript', 1, 1, 1, 1, 'hash', 1, 'old', NULL);
-    PRAGMA user_version = 1;
   `);
   old.close();
 
   const { db } = openDatabase(location);
   onCleanup(t, () => db.close());
-  assert.equal(db.prepare("PRAGMA user_version").get()?.["user_version"], 2);
+  assert.equal(db.prepare("PRAGMA user_version").get()?.["user_version"], SCHEMA_VERSION);
   assert.equal(db.prepare("SELECT path FROM files WHERE id = 7").get()?.["path"], "src/a.ts");
   assert.equal(db.prepare("SELECT count(*) AS n FROM symbols").get()?.["n"], 0);
+});
+
+test("upgrades a version 2 index without sqlite-vec and keeps its data", (t) => {
+  const location = join(createTempDirectory(t), "index.db");
+  const { db: old } = openDatabase(location, { vectorExtension: false });
+  downgrade(old, 2);
+  old.exec(`
+    INSERT INTO files VALUES (7, 'src/a.ts', 'typescript', 1, 1, 1, 1, 'hash', 1, '1', NULL);
+    INSERT INTO symbols VALUES (3, 7, 'a', 'const', 1, NULL, 'const a', NULL, 1, 1, 1, 5);
+    INSERT INTO index_state VALUES ('tree_state', 'x');
+  `);
+  old.close();
+
+  const { db, vectors } = openDatabase(location, { vectorExtension: false });
+  onCleanup(t, () => db.close());
+  assert.equal(vectors.vectorMode, "unavailable");
+  assert.equal(db.prepare("PRAGMA user_version").get()?.["user_version"], 3);
+  assert.equal(db.prepare("SELECT name FROM symbols WHERE file_id = 7").get()?.["name"], "a");
+  assert.equal(db.prepare("SELECT value FROM index_state").get()?.["value"], "x");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM chunks").get()?.["n"], 0);
+  const tables = db.prepare("SELECT name FROM sqlite_schema WHERE name LIKE 'chunks_vec%'").all();
+  assert.deepEqual(tables, []);
 });
 
 test("a stored import has a path exactly when it is resolved, and goes with its file", (t) => {
@@ -140,6 +171,22 @@ test("withTransaction commits on return and rolls back on any failure", (t) => {
   );
   assert.equal(count(), 1);
   assert.equal(db.isTransaction, false);
+});
+
+test("a transaction batch rejects an async unit before it can escape", async (t) => {
+  const { db } = openDatabase(":memory:", { vectorExtension: false });
+  onCleanup(t, () => db.close());
+  db.exec("CREATE TABLE numbers (n INTEGER)");
+  const batch = createTransactionBatch(db, 60_000);
+  assert.throws(
+    () =>
+      batch.run(async () => {
+        db.exec("INSERT INTO numbers VALUES (1)");
+      }),
+    /synchronous/,
+  );
+  batch.commit();
+  assert.equal(db.prepare("SELECT count(*) AS n FROM numbers").get()?.["n"], 0);
 });
 
 test("a transaction batch undoes only the unit that failed and commits when it is due", (t) => {

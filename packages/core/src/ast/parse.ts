@@ -14,6 +14,16 @@ export interface ParsedFile {
 
 /** Extracts the declarations, imports and exports of one file. Its name decides the language. */
 export function parseFile(path: string, source: string): ParsedFile {
+  try {
+    return extract(path, source);
+  } catch (error) {
+    // Generated code can chain thousands of operators or `else if`, and the tree is as deep.
+    if (!(error instanceof RangeError) || !/call stack/i.test(error.message)) throw error;
+    return { symbols: [], imports: [], exports: [], parseError: "Nested too deeply to be parsed" };
+  }
+}
+
+function extract(path: string, source: string): ParsedFile {
   const { program, comments, errors } = parse(path, source);
   const lines = createLineIndex(source);
   const exports = extractExports(program, lines);

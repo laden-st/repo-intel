@@ -208,6 +208,27 @@ test("CommonJS files may return at the top level", () => {
   assert.deepEqual([parseError, imports[0]?.specifier], [undefined, "./y"]);
 });
 
+test("a file that is nested too deeply is an error of that file, not a crash", () => {
+  for (const source of [
+    `export const s = ${"'a' + ".repeat(5000)}'a';`,
+    `${"if (a) b(); else ".repeat(4500)}c();`,
+    `p${".then(f)".repeat(5000)};`,
+  ]) {
+    const { parseError, symbols } = parseFile("generated.ts", source);
+    assert.equal(parseError, "Nested too deeply to be parsed");
+    assert.deepEqual(symbols, []);
+  }
+  assert.equal(parseFile("next.ts", "export const ok = 1;").symbols[0]?.name, "ok");
+});
+
+test("a class member with an empty name keeps its source text", () => {
+  const { symbols } = parseFile("empty.ts", 'class A { ""() {} }');
+  assert.deepEqual(
+    symbols.map(({ name }) => name),
+    ["A", '""'],
+  );
+});
+
 test("a syntax error is reported instead of thrown", () => {
   const parsed = parseFile("broken.ts", "export const = ;");
   assert.ok(parsed.parseError);

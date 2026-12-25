@@ -228,7 +228,7 @@ test("measures the impact radius by the shortest path", (t) => {
     { path: "src/index.ts", depth: 2 },
   ]);
   assert.deepEqual(getImpactRadius(db, "src/index.ts"), []);
-  for (const depth of [0, -1, Number.NaN]) {
+  for (const depth of [0, -1, 1.5, Number.NaN]) {
     assert.throws(() => getImpactRadius(db, "src/index.ts", depth), RangeError);
   }
 });
@@ -296,6 +296,18 @@ test("export chains follow the rules of the module system", (t) => {
   assert.equal(follow(db, "loop1.ts", "b"), "not-found");
 });
 
+test("a type does not make a value of the same name ambiguous", (t) => {
+  const db = indexFiles(t, {
+    "mixed.ts": 'export * from "./type";\nexport * from "./value";\n',
+    "types.ts": 'export * from "./type";\nexport * from "./interface";\n',
+    "value.ts": "export const X = 1;\n",
+    "type.ts": "export type X = string;\n",
+    "interface.ts": "export interface X {}\n",
+  });
+  assert.equal(follow(db, "mixed.ts", "X"), "value.ts#X");
+  assert.equal(follow(db, "types.ts", "X"), "ambiguous");
+});
+
 test("a name exported as a value and as a type leads to the value", (t) => {
   const db = indexFiles(t, {
     "a.ts": "export type User = { id: number };\nexport const User = 1;\n",
@@ -329,6 +341,10 @@ test("finds symbols by name and prefix", (t) => {
   assert.deepEqual(names("$el"), ["b.ts $el const"]);
   assert.deepEqual(names(""), []);
   assert.deepEqual(names("nothing"), []);
+  // SQLite would read -1 as "no limit".
+  for (const limit of [-1, 0, 1.5, 501, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => findSymbols(db, "user", { limit }), RangeError, String(limit));
+  }
 });
 
 test("symbol search and dependents use an index", (t) => {

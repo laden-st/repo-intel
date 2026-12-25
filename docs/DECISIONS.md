@@ -21,9 +21,9 @@
 ## 3. Schema grows by migrations, one slice at a time
 
 - **Decision:** `PRAGMA user_version` counts the migrations applied. Version 1 creates `files`, version 2
-  `symbols`, `imports`, `exports` and `index_state`. An index with a higher or a negative version is
-  refused.
-- **Why:** tables for chunks and embeddings depend on code that does not exist yet.
+  `symbols`, `imports`, `exports` and `index_state`, version 3 `chunks` and `chunks_fts`. An index with a
+  higher or a negative version is refused.
+- **Why:** a table designed before the code that uses it is a guess.
 - **Rejected alternative:** the full schema up front.
 - **Trade-off:** each following slice adds a migration.
 
@@ -44,8 +44,8 @@
 ## 5. The scan is synchronous, atomic per file, committed in batches, with an injected indexer
 
 - **Decision:** `scanRepo()` takes a `FileIndexer` and calls it in the `SAVEPOINT` that updates the file's
-  row. Savepoints are grouped into transactions of about 250 ms. Syntax errors are returned and stored;
-  exceptions abort the scan. Stat data, removals and `indexer.finish()` share one last transaction.
+  row. Savepoints are grouped into transactions of about 250 ms. Syntax errors are returned and stored, and
+  so is a stack overflow while a deeply nested file is parsed; other exceptions abort the scan. Stat data, removals and `indexer.finish()` share one last transaction.
 - **Why:** `node:sqlite` and `oxc-parser`'s `parseSync` are synchronous. A file's row and the data
   derived from it change together, so an interrupted scan resumes where it stopped. The scanner does not
   depend on the parser. Every commit rewrites the index pages it touched: with one per file, commits took
@@ -53,8 +53,11 @@
 - **Rejected alternatives:** one transaction per file (slow); one for the whole scan (an interruption loses
   everything, and other processes cannot write); batches of a fixed number of files (the lock could be held
   for long); treating an indexer exception as a syntax error (hides bugs).
-- **Trade-off:** a killed process loses up to 250 ms of work. A scan blocks the event loop, so a server will
-  have to run it in a worker thread.
+- **Trade-off:** a killed process loses up to 250 ms of work. A scan blocks the event loop. A deeply nested
+  file overflows the native stack of `oxc-parser` and ends the process with `0xC00000FD`
+  (`STATUS_STACK_OVERFLOW`), which JavaScript cannot catch. 5,125 nested empty blocks are enough, 10,250 bytes;
+  for nested functions, about 1,800. The CLI and the server therefore have to run scans in a process of their
+  own (`node:child_process`). `worker_threads` do not help: the overflow of a thread ends the whole process.
 
 ## 6. Path inputs are checked before and after `realpath`; the scan follows no links
 
@@ -78,7 +81,7 @@
 - **Why:** a secret must stay out even when it is committed. Build output that `.gitignore` names is
   noise.
 - **Rejected alternative:** the deny list alone, which would index `coverage/` or generated clients.
-- **Trade-off:** `.env.example` and a file named `.environment.ts` are denied too. `.git/info/exclude`,
+- **Trade-off:** `.repo-intel` is denied because it is the default place of the index. `.env.example` and a file named `.environment.ts` are denied too. `.git/info/exclude`,
   the global gitignore and `.gitignore` files above the root are not read.
 
 ## 8. Vectors are bound through their own view of the buffer
@@ -116,34 +119,42 @@
 ## 11. `oxc-resolver` finds, `resolveInRepo()` decides
 
 - **Decision:** every path the resolver returns goes through `resolveInRepo()`. A path outside the root or
-  denied by name is never stored: the import is `unresolved` if the specifier was a path and `external`
-  otherwise. A relative or absolute specifier that leaves the root is rejected before the resolver runs. The
-  closest `tsconfig.json` is searched by our own code, up to the root, and passed explicitly.
+  denied by name is never stored. An import without a target is `unresolved` if its specifier is a path, a
+  `#name` or matches `paths` in `tsconfig.json`, and `external` otherwise. A relative or absolute specifier
+  that leaves the root is rejected before the resolver runs. The closest `tsconfig.json` is searched by our
+  own code, up to the root, and passed explicitly. The search ends at a file that is broken or a link to the
+  outside: its directory has no aliases.
 - **Why:** links, aliases and `tsconfig` paths can all lead outside. The resolver's own discovery goes on
   above the root and took a `tsconfig.json` from there. A specifier such as `//server/share/x` would open a
   network connection. With a `tsconfig.json` that cannot be parsed, the resolver fails on every import, so
-  such a file is detected, reported and left out.
+  such a file is detected, reported and left out. Going on to a `tsconfig.json` above it would apply the
+  aliases of another project. The resolver gives the same error for a broken alias and a missing package, but
+  `findTsconfigSync()` returns `paths` with everything that `extends` adds, so no parser of our own is needed.
 - **Rejected alternatives:** the resolver option `tsconfig: "auto"`; its `restrictions` option, which does not
-  know the deny list.
+  know the deny list; a warning for a broken `tsconfig.json` that no import depends on, since it changes
+  nothing.
 - **Trade-off:** the resolver itself reads `package.json` files and what `tsconfig.json` names in `extends` or
-  `paths`, also outside the root; nothing of it is stored. An alias that leads nowhere looks like a missing
-  package and is `external`. `jsconfig.json` is not read. In `oxc-resolver` 11.25, aliases from project
+  `paths`, also outside the root; nothing of it is stored. A missing package is `external` even if `paths`
+  has the fallback `*`, which matches everything. `jsconfig.json` is not read. In `oxc-resolver` 11.25, aliases from project
   `references` do not work if a directory above has `#` in its name.
 
 ## 12. Imports are resolved again, all of them, when the tree changes
 
-- **Decision:** the scan hashes the path of every file it meets and the stat data of every JSON file. If the
-  hash differs from the one the stored targets were resolved against, all imports in files that were not
+- **Decision:** the scan hashes the path of every file it meets, the content of `tsconfig*.json` and
+  `package.json` up to 1 MiB, and the stat data of other JSON files. If the hash differs from the one the stored targets were resolved against, all imports in files that were not
   parsed are resolved again from their stored specifier. The stored hash is deleted when a scan writes its
   first file and written back at the end.
 - **Why:** a new, deleted or renamed file or a changed `tsconfig.json` affects files that did not change.
   Resolved imports are affected too: a new `utils.ts` takes over from `utils/index.ts`. A missing hash after
-  an aborted scan makes the next one repeat the work.
-- **Rejected alternatives:** parsing the importers again; resolving only `unresolved` imports again (misses
+  an aborted scan makes the next one repeat the work. Stat data alone can miss an edit: on NTFS, more than
+  half of 2,000 quick writes of the same length had the same size, mtime and ctime as the one before.
+- **Rejected alternatives:** hashing the content of all JSON files (a repository can have thousands of data
+  files); parsing the importers again; resolving only `unresolved` imports again (misses
   the case above); tracking which paths each lookup tried (the resolver does not tell).
 - **Trade-off:** adding one file to a repository with 30,000 imports takes about 2 s. Changes in what is not
   scanned go unnoticed until the tree changes: `node_modules`, for example a workspace link created by
-  `pnpm install`, and ignored files.
+  `pnpm install`, and ignored files. A `tsconfig.json` can extend a file with another name, for which only
+  stat data counts.
 
 ## 13. Cycles are strongly connected components
 
@@ -160,8 +171,103 @@
 
 - **Decision:** `resolveExportChain()` applies the ECMAScript rules: a named export wins over `export *`,
   `export *` does not pass on `default`, and two different exports reached through `export *` are
-  `ambiguous`. Each name is looked up once per file, so cycles of barrels end.
-- **Why:** taking the first match would point to a declaration that the program does not use.
+  `ambiguous`. A type is only considered if there is no value of that name. Each name is looked up once per
+  file, so cycles of barrels end.
+- **Why:** taking the first match would point to a declaration that the program does not use. Types do not
+  exist at runtime, so they cannot make a value ambiguous.
 - **Rejected alternative:** the TypeScript language service, which the stack rules out.
 - **Trade-off:** if a name is not found but the module has `export * from "package"`, the answer is
-  `external`: the package may provide it.
+  `external`: the package may provide it. TypeScript itself reports an error for a type and a value of the same
+  name from two `export *`.
+
+## 15. `chunks_vec` is created on demand and kept in step by a temporary trigger
+
+- **Decision:** no migration creates the `vec0` table. `embedPendingChunks()` creates it with the dimensions of
+  the model. Each connection with `sqlite-vec` adds a `TEMP` trigger that deletes the vector of a deleted
+  chunk, and on opening removes vectors without a chunk, in one statement. `chunks.id` is `AUTOINCREMENT`.
+- **Why:** an index has to open, migrate, scan and search without `sqlite-vec`. A stored trigger on a `vec0`
+  table makes every deletion fail there with "no such module". The trigger also fires when chunks go with
+  their file, so no code path can forget the vector. A connection without the extension leaves vectors behind;
+  if ids were used again, such a vector would belong to another chunk.
+- **Rejected alternatives:** the table in a migration; a stored trigger; deleting vectors in every function that
+  deletes chunks.
+- **Trade-off:** vectors of deleted chunks take up space until the index is opened with `sqlite-vec`.
+
+## 16. Chunks follow symbols and stay under 1000 characters
+
+- **Decision:** a function, class or interface gets a chunk with its JSDoc, a large class one per member, and
+  anything over 1000 characters overlapping windows of about 800. Small neighbors are joined. Line ranges are
+  those of the source; path, symbol names and, from the second window on, the signature are stored apart as
+  `context`. The content hash covers a format version, context and text, and a chunk with the same hash keeps its
+  row and its embedding when the file is indexed again.
+- **Why:** `all-MiniLM-L6-v2` is meant for about 256 tokens, and the tokenizer silently cuts off everything after 512.
+  Measured on 1,763 chunks of real code: 228 tokens in the median, 425 in the 99th percentile, 2 chunks over 512. The first window starts with the declaration, so repeating the signature would only use up tokens.
+- **Rejected alternatives:** windows of a fixed size, which cut through functions; one chunk per symbol of any
+  size; counting tokens, which would load the model library for every scan.
+- **Trade-off:** 42 % of the chunks have more than 256 tokens. Renaming a file embeds its chunks again, because the
+  path is part of the context.
+
+## 17. The full-text index is contentless and holds the parts of identifiers
+
+- **Decision:** `chunks_fts` has `content = ''` and `contentless_delete = 1`. The indexer adds the parts of
+  compound identifiers to the text; `tokenchars '_$'` keeps the whole ones as well. A stored trigger deletes the
+  row with its chunk, and another one forbids changing the content of a chunk in place. A query is reduced to
+  letters, digits, `_` and `$`; each term is quoted and joined with `OR`, longer ones also as a prefix. The symbol
+  name counts most, then the path.
+- **Why:** `getUserName` must be found as such and by `user name`. Deleting from an external-content table needs
+  the exact text that was indexed, and a difference leaves ghosts; here the id is enough. With quoted terms no
+  query can be a syntax error.
+- **Rejected alternatives:** the `trigram` tokenizer (no match under three characters, larger, worse ranking);
+  external content; passing the FTS5 syntax through.
+- **Trade-off:** no phrases and no operators. `snippet()` does not work without content, so snippets are cut from
+  `chunks.text`.
+
+## 18. Embeddings: `Xenova/all-MiniLM-L6-v2`, q8, on the CPU, loaded lazily
+
+- **Decision:** `createTransformersEmbedder()` is the only place that imports `@huggingface/transformers`. It uses a
+  pinned revision, `dtype: "q8"`, `device: "cpu"`, `pooling: "mean"` and `normalize: true`. A model that is in the
+  cache is opened by its directory. The default batch has 8 chunks.
+- **Why:** `onnx-community/all-MiniLM-L6-v2-ONNX` has no q8 file. The defaults of the pipeline are no pooling and no
+  normalization. If a cached model is opened by name, version 4.3.2 looks for the tokenizer without regard to
+  `cache_dir`, `revision` and `local_files_only`: it asks the network on every start or, with
+  `env.allowRemoteModels = false`, goes on without a tokenizer. `ModelRegistry.is_pipeline_cached()` has the same
+  flaw. On a Ryzen 5 3550H a chunk takes 77 ms alone and 87 ms in batches of 16 or 32, while memory grows from 286
+  to 770 MB.
+- **Rejected alternatives:** the option `offline` through `env` and `ModelRegistry`; larger batches; WebGPU.
+- **Trade-off:** the directory layout of the library's cache is assumed; if it changes, a cached model is downloaded
+  again, and `offline` fails with a clear message. With q8, a vector depends slightly on the other texts in its batch.
+  Batches of 8 mean more transactions.
+
+## 19. Embedding is a separate asynchronous step that checks before it writes
+
+- **Decision:** `scanRepo()` stays synchronous and leaves new chunks `pending`. `embedPendingChunks()` reads a batch,
+  awaits the embedder without a transaction, and writes the batch in one. It writes a vector only if the chunk
+  still exists with the same content hash and is still pending, and only if the index still belongs to the same
+  model. Vectors that are not finite or are zero are not stored; the chunk becomes `skipped`. Another model,
+  dimension or dtype drops all vectors.
+- **Why:** a batch takes most of a second, and a scan must be able to write meanwhile. `vec0` accepts zero and NaN
+  vectors, but gives them the distance null, which sorts before every real match.
+- **Rejected alternatives:** an asynchronous scan; a transaction around the await; keeping vectors of several models.
+- **Trade-off:** work on a chunk that changes during the await is lost. Until the step has run, new code is found by
+  text only.
+
+## 20. Hybrid search is reciprocal rank fusion with k = 60
+
+- **Decision:** the score is the sum of 1 / (60 + rank) over both sources. Filters apply inside each source: for
+  vectors as `rowid IN (…)`, which `vec0` evaluates before it chooses the nearest. Without usable vectors the
+  result has `mode: "fts-only"` and the reason, also if the embedder fails on the query.
+- **Why:** BM25 scores and cosine distances have no common scale, ranks do. A filter after the k-NN query could
+  leave no results although there are some.
+- **Rejected alternatives:** a weighted sum of normalized scores; a limit on the distance (a right answer had 0.75 and
+  the best answer to nonsense 0.71).
+- **Trade-off:** the vector source returns its nearest chunks even for nonsense; `matchedBy` shows it.
+
+## 21. Citations are checked against the index, not the disk
+
+- **Decision:** `validateCitation()` accepts `path:line`, `path:line-end` or an object, checks the path with
+  `RepoPathSchema`, the deny list and `files`, and the lines with `files.line_count`. It returns a result with a code
+  and never throws for bad input. A backslash is read as a slash.
+- **Why:** a language model writes the citation, so it is untrusted input. A path that is only looked up in a table
+  cannot reach the file system.
+- **Rejected alternative:** reading the file to compare its text.
+- **Trade-off:** after an edit, a citation is right for the version that was scanned last.

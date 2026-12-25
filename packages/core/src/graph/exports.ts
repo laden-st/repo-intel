@@ -86,7 +86,10 @@ export function resolveExportChain(
   return ExportResolutionSchema.parse(conclude());
 
   function conclude(): ExportResolution {
-    const [definition, ...others] = definitions.values();
+    // Types do not exist at runtime, so a type cannot make a value of the same name ambiguous.
+    const found = [...definitions.values()];
+    const values = found.filter(({ isTypeOnly }) => !isTypeOnly);
+    const [definition, ...others] = values.length > 0 ? values : found;
     if (definition && others.length > 0) {
       return { status: "ambiguous", candidates: [definition, ...others].map(toReference) };
     }

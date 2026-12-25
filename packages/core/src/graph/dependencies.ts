@@ -103,7 +103,9 @@ export function getImpactRadius(
   maxDepth: number = Number.POSITIVE_INFINITY,
   { includeTypeOnly = true }: DependencyOptions = {},
 ): ImpactedFile[] {
-  if (!(maxDepth >= 1)) throw new RangeError(`maxDepth must be at least 1, got ${maxDepth}`);
+  if (maxDepth !== Number.POSITIVE_INFINITY && !(Number.isInteger(maxDepth) && maxDepth >= 1)) {
+    throw new RangeError(`maxDepth must be a positive integer or Infinity, got ${maxDepth}`);
+  }
   assertKnown(db, path);
 
   const selectImporters = db.prepare(

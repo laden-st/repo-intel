@@ -15,7 +15,10 @@ import { boundNames, type ParsedExport } from "./modules.ts";
 
 const SIGNATURE_LIMIT = 300;
 
-export type ParsedSymbol = Omit<CodeSymbol, "path">;
+export interface ParsedSymbol extends Omit<CodeSymbol, "path"> {
+  /** Where its JSDoc starts; `startLine` without one. */
+  docStartLine: number;
+}
 
 type TopLevelNode = Program["body"][number];
 
@@ -50,13 +53,15 @@ export function extractSymbols(
     const { name, kind, range, bodyStart = range.end, signaturePrefix = "" } = declared;
     const start = lines(range.start);
     const end = lines(range.end);
+    const doc = docs(range.start);
     symbols.push({
       name,
       kind,
       exported: isExported || (parentName === null && exportedNames.has(name)),
       parentName,
       signature: signaturePrefix + toSignature(source, range.start, bodyStart),
-      doc: docs(range.start),
+      doc: doc?.text ?? null,
+      docStartLine: doc ? lines(doc.start).line : start.line,
       startLine: start.line,
       endLine: end.line,
       startCol: start.col,
@@ -198,7 +203,8 @@ function withDecorators({ start, end }: Span, decorators: readonly Decorator[] =
 function memberName(key: PropertyKey, isComputed: boolean, source: string): string {
   const text = source.slice(key.start, key.end);
   if (isComputed) return `[${text}]`;
-  return key.type === "Literal" ? String(key.value) : text;
+  // An empty name, as in `""() {}`, stays visible as its source text.
+  return (key.type === "Literal" && String(key.value)) || text;
 }
 
 function toSignature(source: string, start: number, end: number): string {
@@ -209,12 +215,17 @@ function toSignature(source: string, start: number, end: number): string {
   return isCut ? `${line.slice(0, SIGNATURE_LIMIT)}…` : line;
 }
 
+interface DocComment {
+  text: string;
+  start: number;
+}
+
 /** Finds the JSDoc comment right before an offset, with nothing but comments in between. */
 function createDocLookup(
   source: string,
   comments: readonly Comment[],
-): (offset: number) => string | null {
-  const docs = new Map<number, string>();
+): (offset: number) => DocComment | undefined {
+  const docs = new Map<number, DocComment>();
   /** For the start of each comment, the offset of the code that follows it. */
   const codeAfter = new Map<number, number>();
 
@@ -225,9 +236,9 @@ function createDocLookup(
     codeAfter.set(start, next);
     // Going backwards, the first one found is the closest to the code.
     if (type === "Block" && value.startsWith("*") && !docs.has(next))
-      docs.set(next, cleanDoc(value));
+      docs.set(next, { text: cleanDoc(value), start });
   }
-  return (offset) => docs.get(offset) ?? null;
+  return (offset) => docs.get(offset);
 }
 
 function cleanDoc(value: string): string {
