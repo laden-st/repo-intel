@@ -2,11 +2,14 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { parseSync, rawTransferSupported } from "oxc-parser";
 
+import { prepareIndexDirectory } from "../src/db/location.ts";
 import {
   createCoreIndexer,
+  locateIndex,
   openDatabase,
   openRepoRoot,
   ScanResultSchema,
@@ -22,6 +25,9 @@ import {
 import { toQueryTerms } from "../src/search/terms.ts";
 
 export const FIXTURE = join(import.meta.dirname, "../../../fixtures/sample-ts-repo");
+
+/** For `--import`: makes a process fail if it uses the network or loads the embedding library. */
+export const GUARD = pathToFileURL(join(import.meta.dirname, "guard.ts")).href;
 
 const cleanups = new WeakMap<TestContext, (() => void)[]>();
 
@@ -57,12 +63,32 @@ export function writeRepoFile(repo: string, path: string, content: string | Buff
   writeFileSync(join(repo, path), content);
 }
 
+/**
+ * A file that overflows the native stack of the parser on every platform. The lines are short: a
+ * single long line would be taken for minified code and never reach the parser.
+ */
+export function writeCrashingFile(repo: string, path: string, depth = 100_000): void {
+  const braces = "{".repeat(depth) + "}".repeat(depth);
+  writeRepoFile(repo, path, `${braces.match(/.{1,100}/g)?.join("\n")}\n`);
+}
+
 /** A repository with only the given files. */
 export function createRepo(t: TestContext, files: Record<string, string>): string {
   const repo = join(createTempDirectory(t), "repo");
   mkdirSync(repo);
   for (const [path, content] of Object.entries(files)) writeRepoFile(repo, path, content);
   return repo;
+}
+
+/** Creates or updates the index of a repository in its default place, and returns where that is. */
+export function buildIndex(repo: string): string {
+  const root = openRepoRoot(repo);
+  const location = locateIndex(root, undefined);
+  prepareIndexDirectory(location, true);
+  const { db } = openDatabase(location);
+  scanRepo({ db, root, indexer: createCoreIndexer(db, root) });
+  db.close();
+  return location;
 }
 
 export interface IndexedRepo {

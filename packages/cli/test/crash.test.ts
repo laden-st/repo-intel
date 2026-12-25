@@ -3,20 +3,21 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { CliIndexResultSchema, IndexStatusSchema, openDatabase } from "@repo-intel/core";
+import { IndexResultSchema, IndexStatusSchema, openDatabase } from "@repo-intel/core";
 
 import {
   copyFixture,
   createRepo,
   createTempDirectory,
+  writeCrashingFile,
   writeRepoFile,
 } from "../../core/test/helpers.ts";
-import { runCli, runJson, writeCrashingFile } from "./helpers.ts";
+import { runCli, runJson } from "./helpers.ts";
 
 const CRASHED = "Parser crashed (native stack overflow or fatal error)";
 
 const index = (repo: string, ...args: string[]) =>
-  runJson(CliIndexResultSchema, "index", "--no-vectors", "--repo", repo, ...args);
+  runJson(IndexResultSchema, "index", "--no-vectors", "--repo", repo, ...args);
 
 /** Everything in the index that must not depend on how often the scan was started again. */
 function dump(location: string): unknown[] {
@@ -48,7 +49,7 @@ test("a file that crashes the parser costs neither the index nor another crash",
   assert.equal(code, 0);
   if (process.platform === "win32") assert.match(stderr, /0xC00000FD/, "a real stack overflow");
   assert.match(stderr, /The parser crashed on src\/evil\.ts/);
-  const { scan, restarts } = CliIndexResultSchema.parse(JSON.parse(stdout));
+  const { scan, restarts } = IndexResultSchema.parse(JSON.parse(stdout));
   assert.equal(restarts, 1);
   const { indexed, added, changed, unchanged, removed, parsed, parseErrors } = scan;
   assert.deepEqual(

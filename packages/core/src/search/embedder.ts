@@ -17,11 +17,16 @@ export interface TransformersEmbedder extends Embedder {
 
 export interface TransformersEmbedderOptions {
   /** Where models are kept. Default: `~/.cache/repo-intel/models`. */
-  cacheDir?: string;
+  cacheDir?: string | undefined;
   /** Never use the network; fails if the model is not in `cacheDir`. */
   offline?: boolean;
   /** Called before the model is downloaded. */
   onDownload?: () => void;
+}
+
+export interface LazyEmbedder extends TransformersEmbedder {
+  /** Loads the model now, which tells whether it can be had. */
+  load(): Promise<Embedder>;
 }
 
 /**
@@ -46,6 +51,31 @@ const MODEL_FILES = [
   "tokenizer_config.json",
   "onnx/model_quantized.onnx",
 ];
+
+/**
+ * Like `createTransformersEmbedder()`, but loads the model when it is used first. If that fails, the next
+ * use tries again.
+ */
+export function createLazyEmbedder(options: TransformersEmbedderOptions = {}): LazyEmbedder {
+  let loading: Promise<TransformersEmbedder> | undefined;
+  function load(): Promise<TransformersEmbedder> {
+    loading ??= createTransformersEmbedder(options).catch((error: unknown) => {
+      loading = undefined;
+      throw error;
+    });
+    return loading;
+  }
+  return {
+    ...TRANSFORMERS_SPACE,
+    load,
+    embed: async (texts) => (await load()).embed(texts),
+    async dispose() {
+      const loaded = await loading?.catch(() => undefined);
+      loading = undefined;
+      await loaded?.dispose();
+    },
+  };
+}
 
 /**
  * Loads `all-MiniLM-L6-v2` for the CPU, downloading about 23 MB on first use. The library and its ONNX

@@ -13,6 +13,8 @@ import {
   ImpactedFileSchema,
   ImportCycleSchema,
   IndexStatusSchema,
+  locateIndex,
+  openExistingIndex,
   openRepoRoot,
   resolveExportChain,
   resolveInRepo,
@@ -24,13 +26,13 @@ import {
 } from "@repo-intel/core";
 
 import type { QueryCommand } from "../args.ts";
-import { locateIndex, openExisting } from "../location.ts";
+
 import { writeJson, writeText } from "../output.ts";
 
 /** The commands that only read the index and need no model. */
 export function runQuery(options: QueryCommand): number {
   const root = openRepoRoot(options.repo);
-  const opened = openExisting(locateIndex(root, options.db));
+  const opened = openExistingIndex(locateIndex(root, options.db));
   try {
     const { write, exitCode = 0 } = answer(options, opened, root);
     write(options.json);

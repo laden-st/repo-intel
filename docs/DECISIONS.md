@@ -288,9 +288,9 @@
 - **Rejected alternatives:** `commander` or `yargs`; errors as JSON on `stdout`, which a script could take for a result.
 - **Trade-off:** no completion for shells. A start takes about 0.4 s, mostly for Node.js and the Zod schemas.
 
-## 23. `index` scans in a child process and leaves out files that crash the parser
+## 23. A scan runs in a child process and leaves out files that crash the parser
 
-- **Decision:** the CLI starts `scan/child.ts`, which runs `scanRepo()` with an indexer that notes in a temporary file
+- **Decision:** `scanIsolated()` in `packages/core/src/scan` starts `child.ts`, which runs `scanRepo()` with an indexer that notes in a temporary file
   which file it works on: the path, the content hash and the kind of change, without a line end until the file is
   done. If the process ends without a report and an entry has no line end, that file is to blame. The parent stores it
   with `recordUnparsable()`: current stat data and hash, a `parse_error`, no symbols, imports or exports, and chunks of
@@ -311,11 +311,11 @@
   or is killed with `SIGKILL` blames the file it worked on. A file that keeps the parser busy without end is not
   detected.
 
-## 24. The index is in `<repo>/.repo-intel`, and only `index` writes to it
+## 24. The index is in `<repo>/.repo-intel`, and only an update writes to it
 
 - **Decision:** the default is `.repo-intel/index.db` with a `.gitignore` of `*`. The directory is on the deny list.
-  `index` refuses to write if the directory or a file of the database is a link. All other commands open the index
-  read-only, with `trusted_schema = OFF`, and fail if it is missing or has another schema version.
+  `index` and `POST /api/reindex` refuse to write if the directory or a file of the database is a link. Everything else
+  opens the index read-only, with `trusted_schema = OFF`, and fails if it is missing or has another schema version.
 - **Why:** an index next to the code is found without configuration. A repository can come with links, or with an index
   of its own: a link would choose which file is overwritten, and views or triggers could call functions. A question must
   not create an empty index that then answers "nothing found".
@@ -323,3 +323,94 @@
 - **Trade-off:** `trusted_schema` stays on while indexing, because the trigger for `vec0` does not work without it. An
   index that comes with a repository can hold wrong answers: index a repository that is not trusted yourself, after
   deleting its `.repo-intel`.
+
+## 25. Updating the index is one function of the core
+
+- **Decision:** the scan in a child process, the place of the index and the embedding of new chunks moved from the CLI to
+  `packages/core`. `updateIndex()` does all of it for the `index` command and for `POST /api/reindex`. Progress goes to a
+  `log` function, and the caller provides the model through `loadEmbedder` and frees it.
+- **Why:** the server must survive a file that crashes the parser just like the CLI, and must refuse the same links. Two
+  copies would drift apart. `loadEmbedder` runs before any vector is written, so a missing model does not cost the
+  vectors of another one.
+- **Rejected alternatives:** the server starting the CLI as a process and reading its output; a package of its own for
+  three files.
+- **Trade-off:** `core` now starts processes and creates the directory of the index.
+
+## 26. Programs that run for long read through `IndexReader`
+
+- **Decision:** the requests of a server share one read-only connection. `read()` runs synchronous queries in one read
+  transaction. `use()` is for work that waits, such as embedding a query, and keeps its connection open. `reopen()`
+  replaces the connection; the old one is closed after its last use. A reindex calls it, and so does a read that finds
+  another file in the place of the index.
+- **Why:** in WAL mode a connection sees every commit, so without the transaction a scan could delete a chunk between
+  finding and reading it. A plain `close()` after a reindex would break requests that are waiting. Where an open file can
+  be deleted, a connection would go on showing an index that is gone.
+- **Rejected alternatives:** opening the index for every request, which loads `sqlite-vec` each time; one long
+  transaction, which would show old data and keep the WAL from shrinking.
+- **Trade-off:** each read costs a `stat` of the file. On Windows an index cannot be deleted while a server has it open.
+
+## 27. MCP: SDK v2, both protocols, six tools that only read
+
+- **Decision:** `createRepoIntelMcpServer(context)` registers the tools and resources and knows no transport.
+  `serveStdio()` from `@modelcontextprotocol/server/stdio` and `createMcpHandler()` call it as their factory, the latter
+  for every request; what is expensive is in the context, which `openContext()` makes once. The option `legacy` stays at
+  its default (`serve` for stdio, `stateless` for HTTP), so clients that open with `initialize` work as well as those of
+  2026-07-28. Roots, sampling, logging and HTTP+SSE are not used. Lists are wrapped in an object: `{ symbols: [...] }`.
+  In the stdio program, `console` writes to `stderr`.
+- **Why:** version 2.6.0 asks the factory for a server for each HTTP request, so a server that owned the database would
+  open it each time. For older clients the SDK wraps a result that is not an object as `{ result: … }`, so the two
+  protocols would see different shapes. One line on `stdout` that is not JSON-RPC breaks the connection.
+- **Errors:** wrong input is a tool result with `isError`, which a model can read and correct. The SDK would send the
+  message of any exception; ours are sent only if they are about the input, and the rest goes to the log, because it can
+  name files of the machine.
+- **Rejected alternatives:** a tool that reindexes (a client could make the server work for minutes, and without it all
+  tools can be marked as read-only); downloading the embedding model in a server, which would block a question on the
+  network.
+- **Trade-off:** clients are not told when the index changes. `repo-intel://graph` is refused over 1,000,000 characters
+  instead of being cut, since a part of a graph gives wrong answers.
+
+## 28. `explain_with_llm`: code is fenced with a random tag, and citations are checked
+
+- **Decision:** the code comes from the index, at most 30 pieces and 40,000 characters. Each piece is between
+  `<untrusted_code_NONCE>` tags with 128 random bits, made for each request; the nonce and everything that looks like
+  such a tag is replaced in the code. The path stands inside the fence. The system prompt says that nothing in there is an
+  instruction. The reply is JSON with an answer and citations; those in the text of the answer are added. Each goes
+  through `validateCitation()` and is returned as verified or rejected.
+- **Why:** comments and file names are written by whoever wrote the repository. A fixed tag could be closed by the code. A
+  reader trusts a citation in the text as much as one in the list. `.env` files cannot get to the model, because they are
+  not in the index, and the deny list is applied again in case the index came with the repository.
+- **Settings:** the key, the service and the model come from the environment, and none has a default: code only goes where
+  the user has said. Redirects are refused, and errors of the service are reported without its text, which can repeat the
+  key.
+- **Rejected alternatives:** an SDK of a provider; `response_format`, which not every compatible service knows; dropping
+  invalid citations silently.
+- **Trade-off:** a fence lowers the risk of prompt injection, it does not remove it: the answer stays untrusted. A verified
+  citation says that the lines exist, not that they support the answer.
+
+## 29. Hono 5, with the MCP handler mounted directly
+
+- **Decision:** `hono` 5.0.5 and `@hono/node-server` 2.2.0. The route is `app.all("/mcp", (c) => mcp.fetch(c.req.raw))`.
+  `@modelcontextprotocol/hono` is not installed.
+- **Why:** version 2.0.2 of the adapter has the peer dependency `hono@^4.11.4`. It only adds a function that creates an
+  app with `Host` and `Origin` checks and a body parser. Those checks ignore the port, so a page of any other program on
+  this machine would pass. `createMcpHandler()` takes and returns the objects of the Fetch API, as Hono does.
+- **Rejected alternatives:** installing the adapter against its peer range; `hono` 4.13.28 for its sake.
+- **Trade-off:** the SDK handler checks neither `Host` nor `Origin` itself, so our middleware has to come first. Tests
+  send both to `/mcp`.
+
+## 30. The HTTP server trusts the machine, but not the browser on it
+
+- **Decision:** it always listens on `127.0.0.1`. Every request needs a `Host` header with a loopback name and the right
+  port. A request with an `Origin` needs that of the server or one given with `--cors-origin`, which accepts only origins
+  on this machine. This holds for all routes, not only for `POST` and `/mcp`. There is never a wildcard for CORS, and it
+  allows `GET` and `POST` only: `DELETE` ends an MCP session, and there are none (the SDK answers it with 405). Bodies
+  are limited to 1 MiB, unknown query parameters are refused, and all answers have a CSP, `nosniff` and `no-store`.
+- **Why:** any website can send requests to `127.0.0.1`. With DNS rebinding the browser even lets it read the answers,
+  which hold source code; only the `Host` header gives it away. One rule for all routes cannot be forgotten on a new one.
+- **Errors** have a code and a message. A `PathError` repeats the path as it was sent, never the resolved one. A
+  `ZodError` is 400 only for input; if an answer does not match its contract, that is our mistake, and a 500.
+- **Reindex:** one at a time, the next gets 409. The answer comes when it is done. After an error on a request that can
+  have a body the connection is closed, because the rest of the body may not have been read.
+- **Rejected alternatives:** a token, which every local client would have to be given; `--host` for other addresses; a
+  queue of reindex requests.
+- **Trade-off:** any program of any user on this machine can read the index and use the configured language model.

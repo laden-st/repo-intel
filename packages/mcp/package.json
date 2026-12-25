@@ -1,0 +1,28 @@
+{
+  "name": "@repo-intel/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "bin": {
+    "repo-intel-mcp": "./src/stdio.ts"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "node src/stdio.ts",
+    "typecheck": "tsc -p .",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "@repo-intel/core": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0"
+  },
+  "engines": {
+    "node": ">=26.15.1"
+  }
+}

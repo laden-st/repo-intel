@@ -4,8 +4,9 @@ Local, offline-first index of a TypeScript/JavaScript repository, meant to answe
 its code from a CLI, an MCP server and a web UI.
 
 **Status:** the `repo-intel` command line scans a repository, answers questions about its imports, exports
-and symbols, and searches the code by text and, if wanted, by meaning. It is built on `@repo-intel/core`. The
-MCP server and the web UI do not exist yet.
+and symbols, and searches the code by text and, if wanted, by meaning. `repo-intel-mcp` and
+`repo-intel-server` answer the same questions for MCP clients and over HTTP. All of them are built on
+`@repo-intel/core`. The web UI does not exist yet.
 
 ## Setup
 
@@ -73,6 +74,85 @@ starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
 - **Files that crash the parser** cost one restart of the scan. They are listed as `Parser crashed` and left alone
   until they change. After 50 of them in one run, `index` stops with 1; run it again to go on.
 
+## MCP server
+
+An MCP client such as Claude Code or an editor starts `repo-intel-mcp` and talks to it over stdin and stdout.
+The index has to exist already; the server never creates or changes it. A client is typically configured like
+this:
+
+```json
+{
+  "mcpServers": {
+    "repo-intel": {
+      "command": "node",
+      "args": ["<path to this repository>/packages/mcp/src/stdio.ts", "--repo", "<path>"]
+    }
+  }
+}
+```
+
+| Tool                 | What it does                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `search_code`        | Finds code: `query`, `limit`, `pathPrefix`, `language`, `ftsOnly`                                                  |
+| `find_symbol`        | Finds declarations by name or its start: `query`, `limit`                                                          |
+| `trace_dependencies` | `path` and `direction`: `deps`, `dependents` or `impact`, the last one with `maxDepth`; `includeTypeOnly`          |
+| `resolve_export`     | Follows re-exports to the declaration: `path`, `exportName`                                                        |
+| `find_cycles`        | Files that import each other: `includeTypeOnly`                                                                    |
+| `explain_with_llm`   | Has a language model answer from the code: `question`, `path` (a file or directory), `limit` (up to 30), `ftsOnly` |
+
+The resources `repo-intel://status` and `repo-intel://graph` hold what `status` prints and the whole import graph.
+A resource over 1,000,000 characters is refused.
+
+- **Options:** `--repo <path>` (default: the current directory), `--db <path>`, `--no-vectors`, `--offline`,
+  `--cache-dir <path>`, `--help`.
+- **Network:** the first five tools never use it. The embedding model is not downloaded either: run
+  `repo-intel index` once without `--offline`. Without the model, `search_code` searches by words and says why.
+- **`explain_with_llm`** needs `REPO_INTEL_LLM_API_KEY`, `REPO_INTEL_LLM_BASE_URL` (such as
+  `https://api.example.com/v1`) and `REPO_INTEL_LLM_MODEL` in the environment, for any service with an
+  OpenAI-compatible `POST /chat/completions`. It sends the question and up to 40,000 characters of code there. If one
+  is missing, or with `--offline`, the result is `{ "available": false, "reason": "…" }`. `verifiedCitations` in the
+  answer exist in the index, `rejectedCitations` do not. That a citation exists does not prove the answer.
+- **Output:** `stdout` holds the protocol alone, apart from `--help`; everything else goes to `stderr`. Exit codes: 0 after the client has
+  gone or a signal, 1 if there is no index, 2 for wrong usage.
+
+## HTTP server
+
+```sh
+node packages/server/src/index.ts --repo <path>                 # http://127.0.0.1:4317
+```
+
+It takes the options of the MCP server and `--port <n>` (0 for any free port). It prints its address to `stdout` and
+stops on Ctrl+C. The index has to exist already.
+
+| Route                         | Answer                                                                                         |
+| ----------------------------- | ---------------------------------------------------------------------------------------------- |
+| `/mcp`                        | The MCP server, over Streamable HTTP without sessions                                          |
+| `GET /api/health`             | `{ "ok": true, "version": "…" }`                                                               |
+| `GET /api/status`             | What the index holds                                                                           |
+| `GET /api/search?q=`          | `limit`, `path` (a prefix), `lang`, `ftsOnly`                                                  |
+| `GET /api/symbols?q=`         | `limit`                                                                                        |
+| `GET /api/graph`              | `includeTypeOnly` (default: `true`)                                                            |
+| `GET /api/cycles`             | `includeTypeOnly` (default: `false`)                                                           |
+| `GET /api/deps?path=`         | `includeTypeOnly` (default: `true`)                                                            |
+| `GET /api/dependents?path=`   | `includeTypeOnly` (default: `true`)                                                            |
+| `GET /api/impact?path=`       | `depth`, `includeTypeOnly` (default: `true`)                                                   |
+| `GET /api/export?path=&name=` | The declaration behind an export                                                               |
+| `GET /api/cite?value=`        | Whether a citation is valid                                                                    |
+| `POST /api/reindex`           | Brings the index up to date and answers when it is done. Body: `{ "noVectors": true }` or none |
+
+Answers match the schemas in `contracts.ts`. Errors are `{ "error": { "code", "message" } }`: 400 for wrong input, an
+unknown parameter or an invalid path; 403 for a path that is denied or outside the repository, or a foreign `Host` or
+`Origin`; 404 for a path that does not exist or is not indexed, and for an unknown route; 409 while another reindex
+runs; 413 for a body over 1 MiB; 500 without details, which are in `stderr`.
+
+The server is for programs on this machine only, and any of them can use it: there is no login.
+
+- It listens on `127.0.0.1`. No option changes that; `--host` with another address is refused.
+- The `Host` header has to be `127.0.0.1`, `localhost` or `[::1]` with the port of the server. This stops websites
+  that point their own domain to this machine (DNS rebinding).
+- A request with an `Origin` header, which browsers send, is refused unless the origin is the server itself or was
+  allowed with `--cors-origin http://localhost:5173`. Only origins on this machine can be allowed.
+
 ## Repository map
 
 | Path                                      | Contents                                                                                  |
@@ -82,13 +162,29 @@ starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
 | `packages/cli/src/args.ts`                | Commands, options and help, read with `parseArgs`                                         |
 | `packages/cli/src/commands/`              | `index`, `search`, and the commands that only read (`query.ts`)                           |
 | `packages/cli/src/interrupt.ts`           | Turns Ctrl+C into an abort                                                                |
-| `packages/cli/src/scan/`                  | Scans in a child process and goes on after a crash of the parser                          |
-| `packages/cli/src/location.ts`            | Where the index is, and opening it                                                        |
 | `packages/cli/src/output.ts`              | JSON and text output without control characters                                           |
 | `packages/cli/test/`                      | Tests that run the command as a process, without network                                  |
+| `packages/mcp/src/index.ts`               | Public API of `@repo-intel/mcp`                                                           |
+| `packages/mcp/src/stdio.ts`               | Entry point of `repo-intel-mcp`                                                           |
+| `packages/mcp/src/server.ts`              | `createRepoIntelMcpServer()`: tools and resources, for any transport                      |
+| `packages/mcp/src/context.ts`             | `openContext()`: what all requests share; `searchIndex()`                                 |
+| `packages/mcp/src/explain.ts`             | `explain_with_llm`: chooses the code, builds the prompt, checks the citations             |
+| `packages/mcp/src/llm.ts`                 | Settings of the language model, and the request to it                                     |
+| `packages/mcp/src/errors.ts`              | Which errors a client may see                                                             |
+| `packages/mcp/src/options.ts`             | Command line options of both servers                                                      |
+| `packages/mcp/test/`                      | Tests with a real MCP client, in this process and over stdio                              |
+| `packages/server/src/index.ts`            | Entry point of `repo-intel-server`                                                        |
+| `packages/server/src/args.ts`             | Its options and help                                                                      |
+| `packages/server/src/serve.ts`            | `startServer()`: listens on `127.0.0.1`, stops in an orderly way                          |
+| `packages/server/src/app.ts`              | `createApp()`: the routes and the MCP endpoint                                            |
+| `packages/server/src/security.ts`         | `Host` and `Origin` checks, CORS, headers                                                 |
+| `packages/server/src/errors.ts`           | Errors as JSON with a status                                                              |
+| `packages/server/test/`                   | Tests over real HTTP requests on `127.0.0.1`                                              |
 | `packages/core/src/index.ts`              | Public API of `@repo-intel/core`                                                          |
 | `packages/core/src/contracts.ts`          | Zod schemas and types of every public output                                              |
 | `packages/core/src/db/open.ts`            | `openDatabase()`: pragmas, `sqlite-vec`, migrations                                       |
+| `packages/core/src/db/location.ts`        | `locateIndex()`, `openExistingIndex()`                                                    |
+| `packages/core/src/db/reader.ts`          | `openIndexReader()`: a connection for programs that run for long                          |
 | `packages/core/src/db/sqlite.ts`          | The only import of `node:sqlite`                                                          |
 | `packages/core/src/db/migrations.ts`      | Schema, versioned with `PRAGMA user_version`                                              |
 | `packages/core/src/db/files.ts`           | Queries on the `files` table                                                              |
@@ -97,12 +193,17 @@ starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
 | `packages/core/src/db/state.ts`           | Reads and writes `index_state`                                                            |
 | `packages/core/src/db/status.ts`          | `getIndexStatus()`                                                                        |
 | `packages/core/src/db/limits.ts`          | `assertLimit()`: checks a limit before SQLite gets it                                     |
-| `packages/core/src/db/transaction.ts`     | `withTransaction()`, and batches of small units of work                                   |
+| `packages/core/src/db/transaction.ts`     | `withTransaction()`, `withSnapshot()`, and batches of small units of work                 |
 | `packages/core/src/db/vector.ts`          | Loads `sqlite-vec`; creates, resets and cleans up `chunks_vec`                            |
 | `packages/core/src/fs/paths.ts`           | `openRepoRoot()`, `resolveInRepo()`: confinement of every path input                      |
 | `packages/core/src/fs/policy.ts`          | What is never indexed: names, binary, minified, private keys, size; languages             |
 | `packages/core/src/fs/walk.ts`            | Directory walk with nested `.gitignore` support                                           |
 | `packages/core/src/fs/scan.ts`            | `scanRepo()`: finds what changed and hands it to the indexer; `recordUnparsable()`        |
+| `packages/core/src/scan/update.ts`        | `updateIndex()`: scan, then embed; for the command line and the HTTP server               |
+| `packages/core/src/scan/isolated.ts`      | `scanIsolated()`: scans in a child process, goes on after a crash of the parser           |
+| `packages/core/src/scan/child.ts`         | The child process                                                                         |
+| `packages/core/src/scan/journal.ts`       | The note of what the child works on                                                       |
+| `packages/core/src/terminal.ts`           | `escapeControls()`: what comes from a repository cannot control the terminal              |
 | `packages/core/src/ast/indexer.ts`        | `createCoreIndexer()`, `INDEXER_VERSION`, repeated import resolution                      |
 | `packages/core/src/ast/parse.ts`          | `parseFile()`: runs `oxc-parser` on one file                                              |
 | `packages/core/src/ast/symbols.ts`        | Declarations with their range, signature and JSDoc                                        |
@@ -115,11 +216,12 @@ starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
 | `packages/core/src/graph/symbols.ts`      | `findSymbols()`: by name or prefix                                                        |
 | `packages/core/src/search/chunk.ts`       | `chunkFile()`: cuts a file into pieces for search                                         |
 | `packages/core/src/search/terms.ts`       | Splits identifiers; turns any query into a safe FTS5 expression                           |
-| `packages/core/src/search/embedder.ts`    | `Embedder`, and `createTransformersEmbedder()` for the real model                         |
+| `packages/core/src/search/embedder.ts`    | `Embedder`; `createTransformersEmbedder()` and `createLazyEmbedder()` for the real model  |
 | `packages/core/src/search/embed.ts`       | `embedPendingChunks()`                                                                    |
 | `packages/core/src/search/search.ts`      | `searchCode()`, `searchCodeHybrid()`                                                      |
 | `packages/core/src/search/citation.ts`    | `validateCitation()`                                                                      |
-| `packages/core/test/`                     | Tests; `helpers.ts` copies the fixture to a temporary directory                           |
+| `packages/core/src/search/excerpts.ts`    | `getExcerpts()`, `getFileExcerpts()`: whole pieces of code from the index                 |
+| `packages/core/test/`                     | Tests; `helpers.ts` copies the fixture, `guard.ts` forbids the network to a process       |
 | `fixtures/sample-ts-repo/`                | Small project full of traps, described in its [README](fixtures/sample-ts-repo/README.md) |
 | `docs/DECISIONS.md`                       | Architecture decision records                                                             |
 
@@ -143,9 +245,13 @@ const { path } = resolveInRepo(root, "src\\index.ts"); // "src/index.ts"
 resolveExportChain(db, path, "add"); // target: { path: "src/utils/math.ts", exportName: "add" }
 ```
 
-`openDatabase(path, { readOnly: true })` opens an existing index without changing it. A program that scans code it
-does not trust has to call `scanRepo()` in a process of its own, as the command line does: a deeply nested file
-ends the process. `recordUnparsable()` then marks the file, so that the next scan leaves it out.
+`openDatabase(path, { readOnly: true })` opens an existing index without changing it. A program that runs for long uses
+`openIndexReader(path)`: `read()` gives several queries the same state of the index, and `reopen()` replaces the
+connection without disturbing what still runs.
+
+`scanRepo()` runs in the calling process, which a deeply nested file ends. A program that scans code it does not trust
+calls `updateIndex()`, as the command line and the HTTP server do. It scans in a child process with `scanIsolated()`,
+marks such a file with `recordUnparsable()`, so that the next scan leaves it out, and embeds what is new.
 
 ### Incremental scan
 

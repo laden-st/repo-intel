@@ -1,14 +1,11 @@
 // The process that scans. The parser can end it without warning, see `isolated.ts`.
 import { readFileSync } from "node:fs";
 
-import {
-  createCoreIndexer,
-  openDatabase,
-  openRepoRoot,
-  scanRepo,
-  type ScanResult,
-} from "@repo-intel/core";
-
+import { createCoreIndexer } from "../ast/indexer.ts";
+import type { ScanResult } from "../contracts.ts";
+import { openDatabase } from "../db/open.ts";
+import { openRepoRoot } from "../fs/paths.ts";
+import { scanRepo } from "../fs/scan.ts";
 import { withJournal } from "./journal.ts";
 
 /** Sent on stdin, because a command line is limited in length and visible to other users. */

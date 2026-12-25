@@ -1,14 +1,18 @@
 import { existsSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { openDatabase, type OpenedDatabase, type RepoRoot } from "@repo-intel/core";
+import type { RepoRoot } from "../fs/paths.ts";
+import { openDatabase, type OpenDatabaseOptions, type OpenedDatabase } from "./open.ts";
 
 const DIRECTORY = ".repo-intel";
 const FILE = "index.db";
 
-/** Where the index is. Fails if the default place leads out of the repository. */
-export function locateIndex(root: RepoRoot, db: string | undefined): string {
-  if (db !== undefined) return resolve(db);
+/**
+ * Where the index of a repository is. Fails if the default place leads out of the repository. `dbPath`
+ * is another place, chosen by whoever runs the program.
+ */
+export function locateIndex(root: RepoRoot, dbPath: string | undefined): string {
+  if (dbPath !== undefined) return resolve(dbPath);
   const directory = join(root.path, DIRECTORY);
   const file = join(directory, FILE);
   // A repository can come with links here. Following them would let it choose a file to write to. The
@@ -32,9 +36,12 @@ export function prepareIndexDirectory(location: string, isDefault: boolean): voi
 }
 
 /** Opens an existing index for reading only. */
-export function openExisting(location: string): OpenedDatabase {
+export function openExistingIndex(
+  location: string,
+  options: Pick<OpenDatabaseOptions, "vectorExtension"> = {},
+): OpenedDatabase {
   if (!existsSync(location)) {
     throw new Error(`There is no index at ${location}. Run "repo-intel index" first`);
   }
-  return openDatabase(location, { readOnly: true });
+  return openDatabase(location, { ...options, readOnly: true });
 }

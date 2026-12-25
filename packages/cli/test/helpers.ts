@@ -1,12 +1,9 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 
-import { writeRepoFile } from "../../core/test/helpers.ts";
+import { GUARD } from "../../core/test/helpers.ts";
 
 const CLI = join(import.meta.dirname, "../src/index.ts");
-/** Makes every process of the CLI fail if it uses the network or loads the embedding library. */
-const GUARD = pathToFileURL(join(import.meta.dirname, "guard.ts")).href;
 
 export interface CliResult {
   code: number;
@@ -55,13 +52,4 @@ export async function inParallel<T>(
     }
   };
   await Promise.all(Array.from({ length: limit }, work));
-}
-
-/**
- * A file that overflows the native stack of the parser on every platform. The lines are short: a
- * single long line would be taken for minified code and never reach the parser.
- */
-export function writeCrashingFile(repo: string, path: string, depth = 100_000): void {
-  const braces = "{".repeat(depth) + "}".repeat(depth);
-  writeRepoFile(repo, path, `${braces.match(/.{1,100}/g)?.join("\n")}\n`);
 }

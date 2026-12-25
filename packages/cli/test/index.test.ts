@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { CliIndexResultSchema } from "@repo-intel/core";
+import { IndexResultSchema } from "@repo-intel/core";
 
 import {
   copyFixture,
@@ -14,7 +14,7 @@ import {
 import { inParallel, runCli, runJson } from "./helpers.ts";
 
 const index = (repo: string, ...args: string[]) =>
-  runJson(CliIndexResultSchema, "index", "--no-vectors", "--repo", repo, ...args);
+  runJson(IndexResultSchema, "index", "--no-vectors", "--repo", repo, ...args);
 
 test("indexes a repository, and a second time parses nothing", async (t) => {
   const repo = copyFixture(t);
@@ -40,7 +40,7 @@ test("without a model the index is still complete, and the reason is given", asy
   const args = ["index", "--repo", repo, "--offline", "--cache-dir", cacheDir];
   const { code, stdout, stderr } = await runCli(...args, "--json");
   assert.equal(code, 0);
-  const { scan, embed, embedError } = CliIndexResultSchema.parse(JSON.parse(stdout));
+  const { scan, embed, embedError } = IndexResultSchema.parse(JSON.parse(stdout));
   assert.deepEqual([scan.indexed, embed], [23, null]);
   assert.match(embedError ?? "", /all-MiniLM-L6-v2 is not in /);
   assert.match(stderr, /Not all chunks have been embedded: .* is not in /);

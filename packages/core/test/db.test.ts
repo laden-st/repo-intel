@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { SCHEMA_VERSION } from "../src/db/migrations.ts";
@@ -125,6 +125,11 @@ test("a missing vector extension is reported and leaves the rest usable", (t) =>
   onCleanup(t, () => broken.db.close());
   assert.equal(broken.vectors.vectorMode, "unavailable");
   assert.match(broken.vectors.reason, /^sqlite-vec failed to load: .+/);
+  const elsewhere = join(createTempDirectory(t), "vec0");
+  const missing = openDatabase(":memory:", { vectorExtension: elsewhere });
+  onCleanup(t, () => missing.db.close());
+  assert.ok(missing.vectors.vectorMode === "unavailable");
+  assert.ok(!missing.vectors.reason.includes(dirname(elsewhere)), "does not tell where it was");
   broken.db.exec("CREATE VIRTUAL TABLE search USING fts5(content)");
   assert.equal(broken.db.prepare("SELECT count(*) AS n FROM files").get()?.["n"], 0);
 

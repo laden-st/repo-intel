@@ -9,6 +9,7 @@ import {
 } from "../contracts.ts";
 import { assertLimit } from "../db/limits.ts";
 import type { Database } from "../db/sqlite.ts";
+import { withSnapshot } from "../db/transaction.ts";
 import {
   isSameSpace,
   isUsableVector,
@@ -49,7 +50,7 @@ export interface HybridSearchOptions extends SearchOptions {
 /** Full-text search. Any query is allowed; words that are not found do not exclude a result. */
 export function searchCode(db: Database, query: string, options: SearchOptions = {}): SearchResult {
   const vectorReason = "The search was made without vectors";
-  return combine(db, query, options, { vectorReason });
+  return withSnapshot(db, () => combine(db, query, options, { vectorReason }));
 }
 
 /**
@@ -63,7 +64,9 @@ export async function searchCodeHybrid(
 ): Promise<SearchResult> {
   // Checked first, so that a wrong call does not cost an embedding.
   parseSearchOptions(options);
-  return combine(db, query, options, await embedQuery(db, query, vectors, embedder));
+  const queryVector = await embedQuery(db, query, vectors, embedder);
+  // A scan may delete a chunk between finding and reading it.
+  return withSnapshot(db, () => combine(db, query, options, queryVector));
 }
 
 type QueryVector = { vector: Float32Array } | { vector?: never; vectorReason: string };

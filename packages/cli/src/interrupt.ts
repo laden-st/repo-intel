@@ -1,6 +1,3 @@
-export const INTERRUPTED_MESSAGE =
-  "Interrupted. What was finished is kept; run the command again to go on";
-
 const SIGNALS = ["SIGINT", "SIGTERM"] as const;
 
 /**

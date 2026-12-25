@@ -1,6 +1,6 @@
 import { closeSync, openSync, readFileSync, writeSync } from "node:fs";
 
-import type { FileChange, FileIndexer, SourceFile } from "@repo-intel/core";
+import type { FileChange, FileIndexer, SourceFile } from "../fs/scan.ts";
 
 export type JournalEntry = Pick<SourceFile, "path" | "contentHash" | "change">;
 

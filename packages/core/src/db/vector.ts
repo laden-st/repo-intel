@@ -1,3 +1,5 @@
+import { dirname, sep } from "node:path";
+
 import { getLoadablePath } from "sqlite-vec";
 
 import type { VectorStatus } from "../contracts.ts";
@@ -17,12 +19,17 @@ export interface EmbeddingSpace {
 
 /** Loads `sqlite-vec`. A failure is reported in the result: only vector search depends on it. */
 export function loadVectorExtension(db: Database, extensionPath?: string): VectorStatus {
+  let path = extensionPath;
   try {
-    db.loadExtension(extensionPath ?? getLoadablePath());
+    path ??= getLoadablePath();
+    db.loadExtension(path);
     const version = String(db.prepare("SELECT vec_version() AS version").get()?.["version"]);
     return { vectorMode: "available", version };
   } catch (error) {
-    return { vectorMode: "unavailable", reason: `sqlite-vec failed to load: ${String(error)}` };
+    // The reason is shown to clients, which must not learn where this program is installed.
+    const directory = path === undefined ? "" : `${dirname(path)}${sep}`;
+    const reason = directory ? String(error).replaceAll(directory, "") : String(error);
+    return { vectorMode: "unavailable", reason: `sqlite-vec failed to load: ${reason}` };
   }
 }
 

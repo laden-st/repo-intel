@@ -18,6 +18,22 @@ export function withTransaction<T>(db: Database, fn: () => T): T {
   }
 }
 
+/**
+ * Runs `fn` on one state of the database, so that several queries agree although another connection
+ * writes in between. `fn` must be synchronous and only read. Inside a transaction it just runs.
+ */
+export function withSnapshot<T>(db: Database, fn: () => T): T {
+  if (db.isTransaction) return fn();
+  db.exec("BEGIN");
+  try {
+    const result = fn();
+    assertSynchronous(result);
+    return result;
+  } finally {
+    if (db.isTransaction) db.exec("COMMIT");
+  }
+}
+
 /** What an async callback does after its first `await` would happen outside the transaction. */
 function assertSynchronous(result: unknown): void {
   if (result instanceof Promise) throw new TypeError("A transaction needs a synchronous callback");

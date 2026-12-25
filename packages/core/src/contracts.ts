@@ -279,6 +279,15 @@ export const SearchResultSchema = z.discriminatedUnion("mode", [
 ]);
 export type SearchResult = z.infer<typeof SearchResultSchema>;
 
+/** Code from the index, longer than a snippet. */
+export const CodeExcerptSchema = z.object({
+  path: RepoPathSchema,
+  startLine: LineSchema,
+  endLine: LineSchema,
+  text: z.string(),
+});
+export type CodeExcerpt = z.infer<typeof CodeExcerptSchema>;
+
 export const CitationRangeSchema = z.object({
   path: z.string(),
   startLine: z.int(),
@@ -288,30 +297,31 @@ export const CitationRangeSchema = z.object({
 export const CitationInputSchema = z.union([z.string(), CitationRangeSchema]);
 export type CitationInput = z.infer<typeof CitationInputSchema>;
 
+/** Lines that exist in the index. */
+const ValidCitationSchema = z.object({
+  path: RepoPathSchema,
+  startLine: LineSchema,
+  endLine: LineSchema,
+});
+const InvalidCitationSchema = z.object({
+  code: z.enum([
+    /** Neither `path:line` nor `path:line-end`. */
+    "INVALID_FORMAT",
+    /** Absolute, leaves the repository or has forbidden characters. */
+    "INVALID_PATH",
+    /** A secret or a directory that is never indexed. */
+    "DENIED",
+    "NOT_INDEXED",
+    /** The range starts before line 1 or ends before it starts. */
+    "INVALID_RANGE",
+    /** The range ends after the last line of the file. */
+    "OUT_OF_RANGE",
+  ]),
+  reason: z.string(),
+});
 export const CitationResultSchema = z.discriminatedUnion("valid", [
-  z.object({
-    valid: z.literal(true),
-    path: RepoPathSchema,
-    startLine: LineSchema,
-    endLine: LineSchema,
-  }),
-  z.object({
-    valid: z.literal(false),
-    code: z.enum([
-      /** Neither `path:line` nor `path:line-end`. */
-      "INVALID_FORMAT",
-      /** Absolute, leaves the repository or has forbidden characters. */
-      "INVALID_PATH",
-      /** A secret or a directory that is never indexed. */
-      "DENIED",
-      "NOT_INDEXED",
-      /** The range starts before line 1 or ends before it starts. */
-      "INVALID_RANGE",
-      /** The range ends after the last line of the file. */
-      "OUT_OF_RANGE",
-    ]),
-    reason: z.string(),
-  }),
+  ValidCitationSchema.extend({ valid: z.literal(true) }),
+  InvalidCitationSchema.extend({ valid: z.literal(false) }),
 ]);
 export type CitationResult = z.infer<typeof CitationResultSchema>;
 
@@ -341,8 +351,8 @@ export const IndexStatusSchema = z.object({
 });
 export type IndexStatus = z.infer<typeof IndexStatusSchema>;
 
-/** Result of the `index` command. */
-export const CliIndexResultSchema = z.object({
+/** Result of `updateIndex()`: of the `index` command and of `POST /api/reindex`. */
+export const IndexResultSchema = z.object({
   scan: ScanResultSchema,
   /** How often the scan was started again because a file had crashed the parser. */
   restarts: CountSchema,
@@ -352,4 +362,85 @@ export const CliIndexResultSchema = z.object({
   /** Why the embedding failed or was not possible; null if it was finished or not wanted. */
   embedError: z.string().nullable(),
 });
-export type CliIndexResult = z.infer<typeof CliIndexResultSchema>;
+export type IndexResult = z.infer<typeof IndexResultSchema>;
+
+export const TraceDirectionSchema = z.enum([
+  /** What the file imports. */
+  "deps",
+  /** What imports the file. */
+  "dependents",
+  /** Everything that a change in the file can affect. */
+  "impact",
+]);
+
+/** Result of the MCP tool `find_symbol`. MCP results are objects, so lists have a name in them. */
+export const FindSymbolResultSchema = z.object({ symbols: z.array(CodeSymbolSchema) });
+
+/** Result of the MCP tool `trace_dependencies`. */
+export const TraceResultSchema = z.discriminatedUnion("direction", [
+  z.object({
+    direction: z.literal("deps"),
+    path: RepoPathSchema,
+    dependencies: z.array(FileDependencySchema),
+  }),
+  z.object({
+    direction: z.literal("dependents"),
+    path: RepoPathSchema,
+    dependents: z.array(FileDependentSchema),
+  }),
+  z.object({
+    direction: z.literal("impact"),
+    path: RepoPathSchema,
+    impacted: z.array(ImpactedFileSchema),
+  }),
+]);
+export type TraceResult = z.infer<typeof TraceResultSchema>;
+
+/** Result of the MCP tool `find_cycles`. */
+export const FindCyclesResultSchema = z.object({ cycles: z.array(ImportCycleSchema) });
+
+/** Result of the MCP tool `explain_with_llm`. */
+export const ExplainResultSchema = z.discriminatedUnion("available", [
+  z.object({
+    available: z.literal(false),
+    /** Why there is no answer. */
+    reason: z.string(),
+  }),
+  z.object({
+    available: z.literal(true),
+    model: z.string(),
+    /** Written by a language model that has read untrusted code. Nothing in it is checked. */
+    answer: z.string(),
+    /** These lines exist in the index. Whether they support the answer is not checked. */
+    verifiedCitations: z.array(ValidCitationSchema),
+    /** What the model cited although it does not exist or must not be cited. */
+    rejectedCitations: z.array(InvalidCitationSchema.extend({ citation: z.string() })),
+    /** The code that was sent to the model. */
+    sources: z.array(ValidCitationSchema),
+  }),
+]);
+export type ExplainResult = z.infer<typeof ExplainResultSchema>;
+
+/** Result of `GET /api/health`. */
+export const HealthSchema = z.object({ ok: z.literal(true), version: z.string() });
+
+/** What the HTTP API returns instead of a result. */
+export const ApiErrorSchema = z.object({
+  error: z.object({
+    code: z.enum([
+      ...PathErrorCodeSchema.options,
+      "BAD_REQUEST",
+      "FORBIDDEN_HOST",
+      "FORBIDDEN_ORIGIN",
+      "UNKNOWN_ROUTE",
+      "TOO_LARGE",
+      /** Another `POST /api/reindex` has not finished yet. */
+      "REINDEX_RUNNING",
+      /** The server is stopping. */
+      "STOPPING",
+      "INTERNAL",
+    ]),
+    message: z.string(),
+  }),
+});
+export type ApiError = z.infer<typeof ApiErrorSchema>;

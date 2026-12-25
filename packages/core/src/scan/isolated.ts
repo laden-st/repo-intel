@@ -5,16 +5,11 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 
-import {
-  createCoreIndexer,
-  recordUnparsable,
-  ScanResultSchema,
-  type Database,
-  type RepoRoot,
-  type ScanResult,
-} from "@repo-intel/core";
-
-import { log } from "../output.ts";
+import { createCoreIndexer } from "../ast/indexer.ts";
+import { ScanResultSchema, type ScanResult } from "../contracts.ts";
+import type { Database } from "../db/sqlite.ts";
+import type { RepoRoot } from "../fs/paths.ts";
+import { recordUnparsable } from "../fs/scan.ts";
 import type { ScanJob, ScanReport } from "./child.ts";
 import { readJournal, type JournalEntry } from "./journal.ts";
 
@@ -35,6 +30,8 @@ export interface IsolatedScanOptions {
   location: string;
   root: RepoRoot;
   signal: AbortSignal;
+  /** Gets a line for each file that crashed the parser. */
+  log: (message: string) => void;
   /** Only tests change these. */
   maxCrashes?: number;
   child?: string;
@@ -43,6 +40,10 @@ export interface IsolatedScanOptions {
 /** Someone stopped the scan. */
 export class InterruptedError extends Error {
   override readonly name = "InterruptedError";
+
+  constructor() {
+    super("Interrupted. What was finished is kept; run the command again to go on");
+  }
 }
 
 /**
@@ -58,6 +59,7 @@ export async function scanIsolated({
   location,
   root,
   signal,
+  log,
   maxCrashes = MAX_CRASHES,
   child = CHILD,
 }: IsolatedScanOptions): Promise<{ result: ScanResult; restarts: number }> {

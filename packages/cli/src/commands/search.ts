@@ -1,23 +1,23 @@
 import {
-  createTransformersEmbedder,
+  createLazyEmbedder,
+  locateIndex,
+  openExistingIndex,
   openRepoRoot,
   searchCode,
   searchCodeHybrid,
   SearchResultSchema,
-  TRANSFORMERS_SPACE,
-  type Embedder,
   type SearchResult,
-  type TransformersEmbedder,
 } from "@repo-intel/core";
 
 import type { SearchCommand } from "../args.ts";
-import { locateIndex, openExisting } from "../location.ts";
-import { log, writeJson, writeText } from "../output.ts";
+import { log, logDownload, writeJson, writeText } from "../output.ts";
 
 export async function runSearch(options: SearchCommand): Promise<number> {
+  const { offline, cacheDir } = options;
   const root = openRepoRoot(options.repo);
-  const { db, vectors } = openExisting(locateIndex(root, options.db));
-  const { embedder, dispose } = createLazyEmbedder(options);
+  const { db, vectors } = openExistingIndex(locateIndex(root, options.db));
+  // The model is loaded when a query is embedded, which the search only does if the index has vectors.
+  const embedder = createLazyEmbedder({ offline, cacheDir, onDownload: logDownload });
   try {
     const result = options.withVectors
       ? await searchCodeHybrid(db, options.query, { ...options.filter, vectors, embedder })
@@ -29,32 +29,9 @@ export async function runSearch(options: SearchCommand): Promise<number> {
     else writeText(describe(result));
     return 0;
   } finally {
-    await dispose();
+    await embedder.dispose();
     db.close();
   }
-}
-
-/** Loads the model when a query is embedded, which the search only does if the index has vectors. */
-function createLazyEmbedder({ offline, cacheDir }: SearchCommand): {
-  embedder: Embedder;
-  dispose(): Promise<void>;
-} {
-  let loaded: TransformersEmbedder | undefined;
-  return {
-    embedder: {
-      ...TRANSFORMERS_SPACE,
-      async embed(texts) {
-        loaded ??= await createTransformersEmbedder({
-          offline,
-          ...(cacheDir !== undefined && { cacheDir }),
-          onDownload: () =>
-            log("Downloading the embedding model, about 23 MB, from huggingface.co"),
-        });
-        return loaded.embed(texts);
-      },
-    },
-    dispose: async () => loaded?.dispose(),
-  };
 }
 
 function describe({ hits }: SearchResult): string {
