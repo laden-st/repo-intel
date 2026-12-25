@@ -1,7 +1,7 @@
 /**
- * Makes text safe to print. File names and code come from the repository: escape sequences in them could
- * rewrite the terminal, and direction marks could make code look like something else. Line ends and tabs
- * stay. In JSON, the escaped character is the same one.
+ * Makes text safe to show, in a terminal or in a page. File names and code come from the repository:
+ * escape sequences in them could rewrite the terminal, and direction marks could make code look like
+ * something else. Line ends and tabs stay. In JSON, the escaped character is the same one.
  */
 export function escapeControls(text: string): string {
   return text.replaceAll(

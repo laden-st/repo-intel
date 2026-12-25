@@ -8,6 +8,7 @@
     "lint": "oxlint && oxfmt --check",
     "format": "oxfmt",
     "test": "pnpm -r run test",
+    "build": "pnpm --filter @repo-intel/web run build",
     "repo-intel": "node packages/cli/src/index.ts"
   },
   "devDependencies": {

@@ -2,7 +2,7 @@
 
 ## 1. Node runs the TypeScript sources directly
 
-- **Decision:** no build step. Packages export `./src/index.ts`, imports carry the `.ts` extension, and
+- **Decision:** no build step, except for the web UI (see 32). Packages export `./src/index.ts`, imports carry the `.ts` extension, and
   `tsc` 7 only type-checks. `erasableSyntaxOnly` keeps out syntax that Node cannot strip.
 - **Why:** nothing to rebuild between an edit and a test run, and stack traces point at the sources.
 - **Rejected alternative:** compiling to `dist` with project references.
@@ -414,3 +414,65 @@
 - **Rejected alternatives:** a token, which every local client would have to be given; `--host` for other addresses; a
   queue of reindex requests.
 - **Trade-off:** any program of any user on this machine can read the index and use the configured language model.
+
+## 31. The browser gets the contracts through an entry point of their own
+
+- **Decision:** `@repo-intel/core` also exports `./contracts` and `./terminal`. The web UI imports nothing else from it, and a
+  test over its sources enforces that. The client checks every answer with its Zod schema.
+- **Why:** the main entry point loads `node:sqlite`, `oxc-parser` and `sqlite-vec`. A bundler would have to prove that all of
+  it is unused. `contracts.ts` only imports `zod`, `terminal.ts` nothing.
+- **Rejected alternatives:** types only, which would show a page of another version wrong data without a word; a copy of the
+  schemas; a package of its own for one file.
+- **Trade-off:** the page contains Zod. An import added to `contracts.ts` can break it, which the test reports.
+
+## 32. The web UI: Solid 2, Vite 8 and Tailwind 4, without a router or a store
+
+- **Decision:** `solid-js` and `@solidjs/web` 2.0.6, `@solidjs/vite-plugin` 3.0.1, `vite` 8.4.6, `tailwindcss` 4.3.5 configured
+  in CSS. A request is an async `createMemo()` under `<Loading>` and `<Errored>`; `load()` aborts it when it is out of date. A
+  reindex raises one number, `revision`, which all of these memos read. The views stay mounted and are hidden.
+- **Why:** with async memos the old content stays until the new one is there, and a change lands as a whole. Views that stay
+  keep their results and the graph its position. Forms are read when they are sent, so typing causes nothing.
+- **Untrusted text:** names, code, comments and messages are text nodes. Direction marks are shown as `\u202e`. The page has no
+  `innerHTML`, `href` or `src` of its own, which a test checks. The built page has a Content-Security-Policy as a second line.
+- **Rejected alternatives:** `createEffect()` with `fetch`; a router, as long as nobody needs links to a view.
+- **Trade-off:** the state of the page is lost on reload. The page itself is not tested automatically, only its functions.
+
+## 33. The graph: Cytoscape.js, and ELK in a worker of its own
+
+- **Decision:** `elkjs` 0.12.2 arranges the files in a Web Worker, and Cytoscape.js 3.35.1 draws them where it says. Up to 300 files ELK uses its normal settings, up to 2000 the placement `SIMPLE` with a thoroughness of 1. More
+  files are not drawn. `cose` can be chosen for up to 300 files; it runs a few steps per frame and stops after 8 s. Selecting
+  a file only changes classes and never starts a layout.
+- **Why:** measured with Node.js on a Ryzen 5 3550H, for graphs with 2.4 imports per file:
+
+  | Files | ELK   | ELK, quick | `cose`, 1000 steps |
+  | ----- | ----- | ---------- | ------------------ |
+  | 300   | 1.0 s | 0.4 s      | 3.4 s              |
+  | 600   | 2.9 s |            | 12 s               |
+  | 1000  | 8.4 s | 1.9 s      | 31 s               |
+  | 2000  | 25 s  | 3.8 s      |                    |
+
+  So `cose` is no way out for large graphs. The number of its steps cannot be planned either: in a page in the background, a
+  step took four times as long as in Node.js. Only a clock keeps the promise.
+
+- **Rejected alternatives:** `cytoscape-elk` 2.4.0, which runs ELK in the page, cannot be stopped, does not handle its errors
+  and brings `elkjs` 0.9.3; `cose` as the fallback for more than 300 files; `stress` of ELK (32 s for 300 files).
+- **Trade-off:** about 30 lines of our own instead of the adapter. The lines are drawn straight, not along the routes of ELK.
+  Cytoscape.js adds the elements in the page, which takes up to a second for 1500 files. `elkjs` is licensed under EPL-2.0
+  or GPL-3.0-or-later, the other libraries in the page under MIT. It is used unchanged and stays a file of its own in `dist`. Whoever
+  publishes `dist` has to add its license and say where the source is.
+
+## 34. The web UI reaches the API through the proxy of Vite
+
+- **Decision:** `vite` and `vite preview` listen on `127.0.0.1` and pass `/api` on to the server. A request whose `Host` is a
+  loopback name with the port of the page gets the name of the server instead, and loses its `Origin` if that is exactly the
+  page. Every other `Host` and `Origin` goes through unchanged. The server does not serve the page, and its policy stays
+  `default-src 'none'`.
+- **Why:** for the browser, page and API have one origin, so no CORS is needed. A browser sends `Origin` with every `POST`, and
+  the server refuses one that it does not know. Dropping it always would let any website start a reindex through the proxy:
+  that of another website therefore gets to the server, which answers 403. Vite refuses a rebound domain itself, but lets any
+  IP address, any port and `*.localhost` through. The server is stricter, and has to see the `Host` for that.
+- **Rejected alternatives:** `changeOrigin` of the proxy, which hides every `Host` from the server and leaves the check to the
+  settings of Vite; `--cors-origin` as the normal way; serving `dist` from the server, which would need a second, weaker
+  policy next to that of the API.
+- **Trade-off:** two processes. `dist` alone does not work without something that serves it and passes `/api` on. Behind a
+  forwarded port with another number, or opened to the network with `--host`, the page gets 403 from the API.

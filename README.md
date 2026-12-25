@@ -6,7 +6,7 @@ its code from a CLI, an MCP server and a web UI.
 **Status:** the `repo-intel` command line scans a repository, answers questions about its imports, exports
 and symbols, and searches the code by text and, if wanted, by meaning. `repo-intel-mcp` and
 `repo-intel-server` answer the same questions for MCP clients and over HTTP. All of them are built on
-`@repo-intel/core`. The web UI does not exist yet.
+`@repo-intel/core`. The web UI shows the import graph and searches in a browser, through the HTTP server.
 
 ## Setup
 
@@ -18,7 +18,7 @@ node -v          # must print v26.15.1 or newer; with nvm: nvm use 26.15.1
 pnpm install
 ```
 
-There is no build step: Node runs the `.ts` files directly.
+Only the web UI has a build step. Node runs all other `.ts` files directly.
 
 | Command          | What it does                                                             |
 | ---------------- | ------------------------------------------------------------------------ |
@@ -26,6 +26,7 @@ There is no build step: Node runs the `.ts` files directly.
 | `pnpm lint`      | `oxlint`, then `oxfmt --check`                                           |
 | `pnpm format`    | Formats in place with `oxfmt`                                            |
 | `pnpm test`      | Runs `node --test` in every package; temporary files go to the OS tmpdir |
+| `pnpm build`     | Builds the web UI into `packages/web/dist`                               |
 
 The tests never use the network. One test runs the real embedding model and is skipped unless asked for; it
 downloads about 23 MB on first use, to `~/.cache/repo-intel/models` or to `REPO_INTEL_MODEL_CACHE`:
@@ -153,6 +154,35 @@ The server is for programs on this machine only, and any of them can use it: the
 - A request with an `Origin` header, which browsers send, is refused unless the origin is the server itself or was
   allowed with `--cors-origin http://localhost:5173`. Only origins on this machine can be allowed.
 
+## Web UI
+
+It needs the HTTP server, and an index that exists already:
+
+```sh
+node packages/server/src/index.ts --repo <path>                 # http://127.0.0.1:4317
+pnpm --filter @repo-intel/web dev                               # http://127.0.0.1:5173
+```
+
+`pnpm build` and `pnpm --filter @repo-intel/web preview` show the built page on port 4173. Both pass `/api` on to
+`http://127.0.0.1:4317`, or to the address in the environment variable `VITE_API_TARGET`. The server needs no
+`--cors-origin` for that. The page has to be opened as `127.0.0.1` or `localhost` with its own port; under any other
+address the server refuses its requests, as it does those of other websites. The page loads nothing from other hosts.
+
+| View         | What it shows                                                                                           |
+| ------------ | ------------------------------------------------------------------------------------------------------- |
+| **Graph**    | Files and imports; cycles in red, type-only imports dashed, files that are not indexed with cut corners |
+| **Search**   | `search` with its filters, whether vectors were used and why not, and what found each hit               |
+| **Symbols**  | Declarations by name or its start, with signature and documentation                                     |
+| **Citation** | Whether `src/a.ts:10-20` exists in the index                                                            |
+
+- **A file** in the graph or in the list next to it opens the inspector: what it imports, what imports it, every file
+  that a change can affect, colored by distance, and the declaration behind an export. A path in any other view leads
+  there too.
+- **Large repositories:** up to 300 files are arranged neatly and up to 2000 quickly, both outside of the page, which
+  stays usable. More are not drawn until the path filter leaves fewer. The force layout is for up to 300 files and stops
+  after 8 s.
+- **Reindex** in the header is `POST /api/reindex`. Afterwards every view reads its data again.
+
 ## Repository map
 
 | Path                                      | Contents                                                                                  |
@@ -180,8 +210,18 @@ The server is for programs on this machine only, and any of them can use it: the
 | `packages/server/src/security.ts`         | `Host` and `Origin` checks, CORS, headers                                                 |
 | `packages/server/src/errors.ts`           | Errors as JSON with a status                                                              |
 | `packages/server/test/`                   | Tests over real HTTP requests on `127.0.0.1`                                              |
+| `packages/web/src/app.tsx`                | The page: header, views, the selected file                                                |
+| `packages/web/src/api.ts`                 | Client of the HTTP API; checks every answer with its schema                               |
+| `packages/web/src/load.ts`                | Requests in a memo, aborted when they are out of date                                     |
+| `packages/web/src/elk.ts`                 | Runs ELK in a Web Worker                                                                  |
+| `packages/web/src/styles.css`             | Tailwind, and the colors of the page and the graph                                        |
+| `packages/web/src/components/`            | The views; `graph-canvas.tsx` is the only one that knows Cytoscape.js                     |
+| `packages/web/src/lib/`                   | Functions without DOM: filter, elements, marks, choice of the layout, errors              |
+| `packages/web/proxy.ts`                   | Passes `/api` on without weakening the checks of the server                               |
+| `packages/web/vite.config.ts`             | Vite, and the Content-Security-Policy of the built page                                   |
+| `packages/web/test/`                      | Tests of `lib/`, the client, the proxy and the rules for the sources                      |
 | `packages/core/src/index.ts`              | Public API of `@repo-intel/core`                                                          |
-| `packages/core/src/contracts.ts`          | Zod schemas and types of every public output                                              |
+| `packages/core/src/contracts.ts`          | Zod schemas and types of every public output; also `@repo-intel/core/contracts`           |
 | `packages/core/src/db/open.ts`            | `openDatabase()`: pragmas, `sqlite-vec`, migrations                                       |
 | `packages/core/src/db/location.ts`        | `locateIndex()`, `openExistingIndex()`                                                    |
 | `packages/core/src/db/reader.ts`          | `openIndexReader()`: a connection for programs that run for long                          |
@@ -203,7 +243,7 @@ The server is for programs on this machine only, and any of them can use it: the
 | `packages/core/src/scan/isolated.ts`      | `scanIsolated()`: scans in a child process, goes on after a crash of the parser           |
 | `packages/core/src/scan/child.ts`         | The child process                                                                         |
 | `packages/core/src/scan/journal.ts`       | The note of what the child works on                                                       |
-| `packages/core/src/terminal.ts`           | `escapeControls()`: what comes from a repository cannot control the terminal              |
+| `packages/core/src/terminal.ts`           | `escapeControls()`, for text from a repository; also `@repo-intel/core/terminal`          |
 | `packages/core/src/ast/indexer.ts`        | `createCoreIndexer()`, `INDEXER_VERSION`, repeated import resolution                      |
 | `packages/core/src/ast/parse.ts`          | `parseFile()`: runs `oxc-parser` on one file                                              |
 | `packages/core/src/ast/symbols.ts`        | Declarations with their range, signature and JSDoc                                        |
@@ -252,6 +292,9 @@ connection without disturbing what still runs.
 `scanRepo()` runs in the calling process, which a deeply nested file ends. A program that scans code it does not trust
 calls `updateIndex()`, as the command line and the HTTP server do. It scans in a child process with `scanIsolated()`,
 marks such a file with `recordUnparsable()`, so that the next scan leaves it out, and embeds what is new.
+
+In a browser, only `@repo-intel/core/contracts` and `@repo-intel/core/terminal` can be imported. Everything else needs
+Node.js.
 
 ### Incremental scan
 
