@@ -1,0 +1,5 @@
+packages:
+  - "packages/*"
+
+# Refuse to install on a Node version below `engines.node`.
+engineStrict: true

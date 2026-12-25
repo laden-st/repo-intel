@@ -1,0 +1,229 @@
+import * as z from "zod";
+
+/** Path relative to the repository root, always with `/` separators, never escaping the root. */
+export const RepoPathSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (path) =>
+      !path.includes("\\") &&
+      !path.includes("\0") &&
+      !/^[A-Za-z]:/.test(path) &&
+      path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== ".."),
+    "Expected a POSIX path relative to the repository root",
+  );
+
+export const LanguageSchema = z.enum(["typescript", "tsx", "javascript", "jsx"]);
+export type Language = z.infer<typeof LanguageSchema>;
+
+export const PathErrorCodeSchema = z.enum([
+  "INVALID",
+  "OUTSIDE_ROOT",
+  "DENIED",
+  "NOT_FOUND",
+  "NOT_INDEXED",
+]);
+export type PathErrorCode = z.infer<typeof PathErrorCodeSchema>;
+
+export const VectorStatusSchema = z.discriminatedUnion("vectorMode", [
+  z.object({ vectorMode: z.literal("available"), version: z.string() }),
+  z.object({ vectorMode: z.literal("unavailable"), reason: z.string() }),
+]);
+export type VectorStatus = z.infer<typeof VectorStatusSchema>;
+
+export const SkipReasonSchema = z.enum([
+  /** Secret, or a directory that is never indexed (`node_modules`, `dist`, `.git`). */
+  "denied",
+  /** Matched by a `.gitignore`. */
+  "ignored",
+  /** Symlinks and junctions are never followed. */
+  "symlink",
+  "binary",
+  "minified",
+  "too-large",
+  /** Source file with an embedded private key. */
+  "private-key",
+  /** The OS refused to read it; rows from the previous scan are kept. */
+  "unreadable",
+  /** POSIX file name with a backslash, which a stored path cannot represent. */
+  "unsupported-name",
+]);
+export type SkipReason = z.infer<typeof SkipReasonSchema>;
+
+export const SkippedPathSchema = z.object({
+  /** As found on disk: for `unsupported-name` it is not a valid stored path. */
+  path: z.string().min(1),
+  reason: SkipReasonSchema,
+  detail: z.string().optional(),
+});
+export type SkippedPath = z.infer<typeof SkippedPathSchema>;
+
+export const ScanWarningSchema = z.object({ path: RepoPathSchema, message: z.string() });
+export type ScanWarning = z.infer<typeof ScanWarningSchema>;
+
+const CountSchema = z.int().nonnegative();
+
+export const ScanResultSchema = z.object({
+  /** Files in the index after the scan. */
+  indexed: CountSchema,
+  added: CountSchema,
+  changed: CountSchema,
+  unchanged: CountSchema,
+  removed: CountSchema,
+  /** Files whose content was read, because their stat data could not prove them unchanged. */
+  hashed: CountSchema,
+  /** Files handed to the indexer. Zero when nothing changed since the previous scan. */
+  parsed: CountSchema,
+  parseErrors: z.array(z.object({ path: RepoPathSchema, message: z.string() })),
+  skipped: z.array(SkippedPathSchema),
+  /** Problems that make the index less complete, such as a `tsconfig.json` that cannot be read. */
+  warnings: z.array(ScanWarningSchema),
+  /** Files that are not source code, declaration files included; counted, not listed. */
+  unsupported: CountSchema,
+  durationMs: z.number().nonnegative(),
+});
+export type ScanResult = z.infer<typeof ScanResultSchema>;
+
+/** 1-based, as editors and `file:line` citations count. */
+const LineSchema = z.int().positive();
+
+export const SymbolKindSchema = z.enum([
+  /** Also a constant initialized with a function. */
+  "function",
+  "class",
+  /** Also a class property initialized with a function. */
+  "method",
+  "interface",
+  "type",
+  "enum",
+  "const",
+  "variable",
+  /** `export default` of an expression that has no name. */
+  "default",
+]);
+export type SymbolKind = z.infer<typeof SymbolKindSchema>;
+
+export const CodeSymbolSchema = z.object({
+  path: RepoPathSchema,
+  /** `default` for an anonymous default export. */
+  name: z.string().min(1),
+  kind: SymbolKindSchema,
+  /** Whether the file exports this symbol itself. Always false for methods. */
+  exported: z.boolean(),
+  /** The class or namespace that contains it. */
+  parentName: z.string().nullable(),
+  /** The declaration without its body, on one line, possibly shortened. */
+  signature: z.string(),
+  /** Text of the JSDoc comment. */
+  doc: z.string().nullable(),
+  startLine: LineSchema,
+  endLine: LineSchema,
+  /** 1-based, in UTF-16 units. */
+  startCol: LineSchema,
+  /** Column right after the last character. */
+  endCol: LineSchema,
+});
+export type CodeSymbol = z.infer<typeof CodeSymbolSchema>;
+
+export const ImportKindSchema = z.enum(["static", "dynamic", "require", "reexport"]);
+export type ImportKind = z.infer<typeof ImportKindSchema>;
+
+export const ImportResolutionSchema = z.enum([
+  /** A file of this repository, indexed or not. */
+  "resolved",
+  /** A package, a URL, or an alias that leads nowhere, outside the repository or to a denied file. */
+  "external",
+  "builtin",
+  /** A path that leads nowhere, outside or to a denied file, or a specifier computed at runtime. */
+  "unresolved",
+]);
+export type ImportResolution = z.infer<typeof ImportResolutionSchema>;
+
+const ImportSchema = z.object({
+  /** As written in the source; the source text of the expression when it is computed. */
+  specifier: z.string(),
+  kind: ImportKindSchema,
+  /** Erased at compile time: it creates no dependency at runtime. */
+  isTypeOnly: z.boolean(),
+  /** Names in the imported module, `*` for all of them. Empty when unknown or none. */
+  importedNames: z.array(z.string()),
+  line: LineSchema,
+  endLine: LineSchema,
+});
+
+export const FileDependencySchema = ImportSchema.extend({
+  resolution: ImportResolutionSchema,
+  /** The imported file; null unless `resolution` is `resolved`. */
+  path: RepoPathSchema.nullable(),
+});
+export type FileDependency = z.infer<typeof FileDependencySchema>;
+
+export const FileDependentSchema = ImportSchema.extend({
+  /** The importing file. */
+  path: RepoPathSchema,
+});
+export type FileDependent = z.infer<typeof FileDependentSchema>;
+
+export const DependencyGraphSchema = z.object({
+  nodes: z.array(
+    z.object({
+      path: RepoPathSchema,
+      /** Null for an imported file that is not indexed, such as JSON or a declaration file. */
+      language: LanguageSchema.nullable(),
+    }),
+  ),
+  /** One per pair of files, however many imports connect them. */
+  edges: z.array(
+    z.object({
+      from: RepoPathSchema,
+      to: RepoPathSchema,
+      kinds: z.array(ImportKindSchema).min(1),
+      /** Whether every import behind this edge is type-only. */
+      isTypeOnly: z.boolean(),
+    }),
+  ),
+});
+export type DependencyGraph = z.infer<typeof DependencyGraphSchema>;
+
+export const ImportCycleSchema = z.object({
+  /** Files that all reach each other through imports, sorted. One file if it imports itself. */
+  files: z.array(RepoPathSchema).min(1),
+});
+export type ImportCycle = z.infer<typeof ImportCycleSchema>;
+
+export const ImpactedFileSchema = z.object({
+  path: RepoPathSchema,
+  /** Imports on the shortest way to the changed file; 1 for a direct dependent. */
+  depth: z.int().positive(),
+});
+export type ImpactedFile = z.infer<typeof ImpactedFileSchema>;
+
+const ExportRefSchema = z.object({
+  path: RepoPathSchema,
+  /** `*` for the module namespace. */
+  exportName: z.string(),
+});
+const ExportStepSchema = ExportRefSchema.extend({ line: LineSchema, endLine: LineSchema });
+export type ExportStep = z.infer<typeof ExportStepSchema>;
+
+export const ExportResolutionSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("resolved"),
+    /** The export statements passed on the way, starting in the file that was asked about. */
+    steps: z.array(ExportStepSchema),
+    target: ExportRefSchema,
+    /** The declaration; null for a namespace, a file that is not indexed or an unnamed value. */
+    symbol: CodeSymbolSchema.nullable(),
+    isTypeOnly: z.boolean(),
+  }),
+  z.object({
+    status: z.literal("external"),
+    steps: z.array(ExportStepSchema),
+    /** The package that provides, or may provide, the export. */
+    specifier: z.string(),
+  }),
+  /** Several `export *` provide different exports of this name, so the module exports none. */
+  z.object({ status: z.literal("ambiguous"), candidates: z.array(ExportRefSchema).min(2) }),
+  z.object({ status: z.literal("not-found") }),
+]);
+export type ExportResolution = z.infer<typeof ExportResolutionSchema>;

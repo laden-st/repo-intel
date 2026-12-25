@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+.repo-intel/
+.env*
+
+# The fixture ships fake .env files on purpose: the scanner must reject them.
+!fixtures/**/.env*

@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "lib": ["esnext", "dom"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "allowJs": true,
+    "jsx": "preserve",
+    "checkJs": false,
+    "paths": {
+      "@app/*": ["./src/*"],
+      "@utils": ["./src/utils/index.ts"]
+    }
+  },
+  "include": ["src"]
+}
