@@ -63,6 +63,9 @@ export type ScanWarning = z.infer<typeof ScanWarningSchema>;
 
 const CountSchema = z.int().nonnegative();
 
+export const ParseErrorSchema = z.object({ path: RepoPathSchema, message: z.string() });
+export type ParseError = z.infer<typeof ParseErrorSchema>;
+
 export const ScanResultSchema = z.object({
   /** Files in the index after the scan. */
   indexed: CountSchema,
@@ -74,7 +77,7 @@ export const ScanResultSchema = z.object({
   hashed: CountSchema,
   /** Files handed to the indexer. Zero when nothing changed since the previous scan. */
   parsed: CountSchema,
-  parseErrors: z.array(z.object({ path: RepoPathSchema, message: z.string() })),
+  parseErrors: z.array(ParseErrorSchema),
   skipped: z.array(SkippedPathSchema),
   /** Problems that make the index less complete, such as a `tsconfig.json` that cannot be read. */
   warnings: z.array(ScanWarningSchema),
@@ -311,3 +314,42 @@ export const CitationResultSchema = z.discriminatedUnion("valid", [
   }),
 ]);
 export type CitationResult = z.infer<typeof CitationResultSchema>;
+
+export const EmbeddingSpaceSchema = z.object({
+  model: z.string(),
+  dimensions: z.int().positive(),
+  dtype: z.string(),
+});
+
+export const IndexStatusSchema = z.object({
+  schemaVersion: CountSchema,
+  /** Whether vectors can be used on this machine. */
+  vectors: VectorStatusSchema,
+  /** What made the vectors in the index; null if it has none. */
+  embeddingSpace: EmbeddingSpaceSchema.nullable(),
+  files: CountSchema,
+  symbols: CountSchema,
+  imports: CountSchema,
+  exports: CountSchema,
+  chunks: CountSchema,
+  /** Chunks without an embedding. */
+  pendingChunks: CountSchema,
+  /** Every indexed file with a syntax error or on which the parser failed. */
+  parseErrors: z.array(ParseErrorSchema),
+  /** Every `tsconfig.json` that imports depend on and that could not be loaded. */
+  brokenConfigs: z.array(RepoPathSchema),
+});
+export type IndexStatus = z.infer<typeof IndexStatusSchema>;
+
+/** Result of the `index` command. */
+export const CliIndexResultSchema = z.object({
+  scan: ScanResultSchema,
+  /** How often the scan was started again because a file had crashed the parser. */
+  restarts: CountSchema,
+  vectors: VectorStatusSchema,
+  /** Null if nothing was embedded: not wanted, not possible or failed. */
+  embed: EmbedResultSchema.nullable(),
+  /** Why the embedding failed or was not possible; null if it was finished or not wanted. */
+  embedError: z.string().nullable(),
+});
+export type CliIndexResult = z.infer<typeof CliIndexResultSchema>;

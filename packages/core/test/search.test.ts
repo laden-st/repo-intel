@@ -246,9 +246,9 @@ test("falls back to full text and says why", async (t) => {
   assert.match(reason, /^sqlite-vec failed to load/);
 
   const available = indexRepo(t, repo, { withVectors: true });
-  assert.equal(await reasonOf(available), "No embedder was given");
   assert.equal(await reasonOf(available, embedder), "No chunk has been embedded yet");
   await embedPendingChunks({ ...available, embedder });
+  assert.equal(await reasonOf(available), "No embedder was given");
   assert.equal(await reasonOf(available, embedder, " "), "The query is empty");
   assert.match(
     await reasonOf(available, createFakeEmbedder("other")),

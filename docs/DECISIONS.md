@@ -57,7 +57,7 @@
   file overflows the native stack of `oxc-parser` and ends the process with `0xC00000FD`
   (`STATUS_STACK_OVERFLOW`), which JavaScript cannot catch. 5,125 nested empty blocks are enough, 10,250 bytes;
   for nested functions, about 1,800. The CLI and the server therefore have to run scans in a process of their
-  own (`node:child_process`). `worker_threads` do not help: the overflow of a thread ends the whole process.
+  own (`node:child_process`, see 23). `worker_threads` do not help: the overflow of a thread ends the whole process.
 
 ## 6. Path inputs are checked before and after `realpath`; the scan follows no links
 
@@ -191,7 +191,9 @@
   if ids were used again, such a vector would belong to another chunk.
 - **Rejected alternatives:** the table in a migration; a stored trigger; deleting vectors in every function that
   deletes chunks.
-- **Trade-off:** vectors of deleted chunks take up space until the index is opened with `sqlite-vec`.
+- **Trade-off:** vectors of deleted chunks take up space until the index is opened with `sqlite-vec`. That cleanup reads
+  all row ids twice, 56 ms for 50,000 vectors. Deleting each by `rowid = ?` would save 25 ms with 10 of them and
+  nothing with 1,000.
 
 ## 16. Chunks follow symbols and stay under 1000 characters
 
@@ -271,3 +273,53 @@
   cannot reach the file system.
 - **Rejected alternative:** reading the file to compare its text.
 - **Trade-off:** after an edit, a citation is right for the version that was scanned last.
+
+## 22. The command line is thin, and reads with `node:util`
+
+- **Decision:** `packages/cli` turns arguments into calls of `@repo-intel/core` and prints the results. `parseArgs`
+  reads the options, a table describes the commands, and both the checks and the help come from it. `--json` prints
+  one document that was checked against its schema in `contracts.ts`; `stderr` has everything else. Exit codes: 0 done,
+  1 failed or a citation that is not valid, 2 wrong usage, 130 interrupted. Options are checked before anything is
+  opened. Control characters and direction marks from the repository are printed as `\uXXXX`, which in JSON is the same
+  character.
+- **Why:** ten commands with few options need no framework. A file name or a line of code can contain escape sequences
+  that rewrite the terminal. A failed embedding is not a failure of `index`: the index is complete for everything
+  else.
+- **Rejected alternatives:** `commander` or `yargs`; errors as JSON on `stdout`, which a script could take for a result.
+- **Trade-off:** no completion for shells. A start takes about 0.4 s, mostly for Node.js and the Zod schemas.
+
+## 23. `index` scans in a child process and leaves out files that crash the parser
+
+- **Decision:** the CLI starts `scan/child.ts`, which runs `scanRepo()` with an indexer that notes in a temporary file
+  which file it works on: the path, the content hash and the kind of change, without a line end until the file is
+  done. If the process ends without a report and an entry has no line end, that file is to blame. The parent stores it
+  with `recordUnparsable()`: current stat data and hash, a `parse_error`, no symbols, imports or exports, and chunks of
+  its lines. Then it starts another process, which skips the file like any other that has not changed. It gives up after
+  50 files, or if the same content crashes twice.
+- **Why:** `0xC00000FD` ends the process at once, so only a synchronous write gets out; a message to the parent would
+  not. It costs about 8 µs for each parsed file and nothing for the others. The hash makes sure that a file that was
+  edited in the meantime is not marked. Because the mark is an ordinary row, no later scan crashes on the file, and
+  `finish()` of the last process resolves all imports: the crashed process had cleared `tree_state` with its first
+  write, or had written nothing. The counts of the processes are added up, so the result is that of a scan without a
+  crash.
+- **Not blamed:** exit code 1, which is an exception in our own code, `SIGINT`, `SIGTERM` and `SIGHUP`, and Ctrl+C on
+  Windows (`0xC000013A`).
+- **Rejected alternatives:** `worker_threads` (the overflow ends the whole process, tried with Node.js 26.15.1); a
+  process per file; counting brackets before parsing (chains of `a => a =>` or `else if` nest without any); passing
+  the names of crashing files to the next process, which would forget them if the user stopped it.
+- **Trade-off:** each crash costs about 0.5 s and up to 250 ms of uncommitted work. A process that runs out of memory
+  or is killed with `SIGKILL` blames the file it worked on. A file that keeps the parser busy without end is not
+  detected.
+
+## 24. The index is in `<repo>/.repo-intel`, and only `index` writes to it
+
+- **Decision:** the default is `.repo-intel/index.db` with a `.gitignore` of `*`. The directory is on the deny list.
+  `index` refuses to write if the directory or a file of the database is a link. All other commands open the index
+  read-only, with `trusted_schema = OFF`, and fail if it is missing or has another schema version.
+- **Why:** an index next to the code is found without configuration. A repository can come with links, or with an index
+  of its own: a link would choose which file is overwritten, and views or triggers could call functions. A question must
+  not create an empty index that then answers "nothing found".
+- **Rejected alternatives:** a central directory for all repositories; upgrading the schema while reading.
+- **Trade-off:** `trusted_schema` stays on while indexing, because the trigger for `vec0` does not work without it. An
+  index that comes with a repository can hold wrong answers: index a repository that is not trusted yourself, after
+  deleting its `.repo-intel`.

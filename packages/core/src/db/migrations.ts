@@ -119,6 +119,16 @@ const MIGRATIONS = [
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
+/** For a connection that must not write. */
+export function assertCurrentSchema(db: Database): void {
+  const current = readSchemaVersion(db);
+  if (current !== SCHEMA_VERSION) {
+    throw new Error(
+      `The index has schema version ${current}, but ${SCHEMA_VERSION} is needed: index the repository again`,
+    );
+  }
+}
+
 export function migrate(db: Database): void {
   if (readSchemaVersion(db) === SCHEMA_VERSION) return;
 

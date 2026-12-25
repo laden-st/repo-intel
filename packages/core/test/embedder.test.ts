@@ -63,5 +63,10 @@ test("the real model", { skip: !REAL && "set REPO_INTEL_REAL_EMBEDDINGS=1" }, as
   }
   assert.ok(similarity(question, answer) > similarity(question, unrelated) + 0.2);
   assert.deepEqual(await embedder.embed([]), []);
+
+  const second = await createTransformersEmbedder({ ...options, offline: true });
+  const unfinished = second.embed(Array.from({ length: 8 }, () => "some text ".repeat(100)));
+  await second.dispose();
+  assert.equal((await unfinished).length, 8, "disposing waits for the batch in progress");
   assert.equal(fetch.mock.callCount() + libraryFetch.mock.callCount(), 0);
 });

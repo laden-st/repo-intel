@@ -1,10 +1,7 @@
-import * as z from "zod";
-
-import { RepoPathSchema } from "../contracts.ts";
 import { createChunkStore } from "../db/chunks.ts";
 import { createCodeStore } from "../db/code.ts";
 import type { Database } from "../db/sqlite.ts";
-import { clearState, readState, writeState } from "../db/state.ts";
+import { clearState, readBrokenConfigs, readState, writeState } from "../db/state.ts";
 import type { RepoRoot } from "../fs/paths.ts";
 import type { FileIndexer } from "../fs/scan.ts";
 import { chunkFile } from "../search/chunk.ts";
@@ -20,6 +17,7 @@ import { createImportResolver, type ImportResolver, type ResolvedImport } from "
 export const INDEXER_VERSION = "2";
 
 const UNKNOWN_TARGET: ResolvedImport = { resolution: "unresolved", path: null };
+const NOTHING_PARSED = { symbols: [], imports: [], exports: [] };
 
 /**
  * Fills `symbols`, `imports`, `exports` and `chunks`, and keeps import targets right as files come and
@@ -42,12 +40,13 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
       previousTreeState = readState(db, "tree_state");
     },
 
-    index({ fileId, path, source }) {
+    index({ fileId, path, source, parseError }) {
       // From here until `finish()` the stored targets are a mix of two states of the tree. If the
       // scan is aborted, the missing state makes the next one resolve every import again.
       if (resolvedFiles.size === 0) clearState(db, "tree_state");
 
-      const parsed = parseFile(path, source);
+      const parsed =
+        parseError === undefined ? parseFile(path, source) : { ...NOTHING_PARSED, parseError };
       const symbolIds = store.replace(fileId, parsed, ({ specifier, kind, isComputed }) =>
         isComputed ? UNKNOWN_TARGET : resolver.resolve(path, specifier, kind),
       );
@@ -64,14 +63,10 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
       }
       writeState(db, "tree_state", treeState);
 
-      const brokenConfigs: unknown = JSON.parse(readState(db, "broken_configs") ?? "[]");
-      return z
-        .array(RepoPathSchema)
-        .parse(brokenConfigs)
-        .map((path) => ({
-          path,
-          message: "Could not be loaded; its path aliases are not applied",
-        }));
+      return readBrokenConfigs(db).map((path) => ({
+        path,
+        message: "Could not be loaded; its path aliases are not applied",
+      }));
     },
   };
 

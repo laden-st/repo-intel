@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs, {
   appendFileSync,
   chmodSync,
@@ -16,18 +17,25 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import {
+  createCoreIndexer,
+  getIndexStatus,
   openDatabase,
   openRepoRoot,
+  recordUnparsable,
   RepoPathSchema,
   ScanResultSchema,
+  getFileDependencies,
   scanRepo,
+  searchCode,
   type ScanResult,
 } from "../src/index.ts";
 import {
   ageFiles,
   copyFixture,
   createRecordingIndexer,
+  createRepo,
   createTempDirectory,
+  indexRepo,
   letFilesSettle,
   onCleanup,
   writeRepoFile,
@@ -445,3 +453,66 @@ function denyReading(t: TestContext, path: string): void {
     onCleanup(t, () => chmodSync(path, 0o700));
   }
 }
+
+test("a file that must not be parsed is stored with its error and left alone until it changes", (t) => {
+  const repo = createRepo(t, { "a.ts": "export const a = 1;\n", "b.ts": 'import "./a";\n' });
+  const { db, root, vectors, scan } = indexRepo(t, repo);
+  const content = "export const poison = 1;\n";
+  writeRepoFile(repo, "a.ts", content);
+  const contentHash = createHash("sha256").update(content).digest("hex");
+  const record = (path: string, hash = contentHash) => {
+    const file = { path, contentHash: hash, parseError: "crashed" };
+    return recordUnparsable({ db, root, indexer: createCoreIndexer(db, root) }, file);
+  };
+
+  assert.equal(record("a.ts", "0".repeat(64)), false, "other content than the one that crashed");
+  assert.deepEqual(getIndexStatus(db, vectors).parseErrors, []);
+  assert.equal(record("a.ts"), true);
+  const status = getIndexStatus(db, vectors);
+  assert.deepEqual(status.parseErrors, [{ path: "a.ts", message: "crashed" }]);
+  assert.deepEqual([status.files, status.symbols, status.exports], [2, 0, 0]);
+  assert.ok(searchCode(db, "poison").hits.length > 0, "its lines can still be searched");
+
+  const { parsed, parseErrors } = scan();
+  assert.deepEqual([parsed, parseErrors], [0, []]);
+  const [dependency] = getFileDependencies(db, "b.ts");
+  assert.equal(dependency?.path, "a.ts");
+  writeRepoFile(repo, "a.ts", "export const fixed = 1;\n");
+  assert.equal(scan().parsed, 1);
+  assert.deepEqual(getIndexStatus(db, vectors).parseErrors, []);
+});
+
+test("only a file that a scan would index can be recorded", (t) => {
+  const repo = createRepo(t, {
+    "src/a.ts": "x\n",
+    ".env": "x\n",
+    "types.d.ts": "x\n",
+    "note.md": "x\n",
+  });
+  const { db, root } = indexRepo(t, repo);
+  writeRepoFile(join(repo, ".."), "outside.ts", "x\n");
+  symlinkSync(join(repo, "src"), join(repo, "alias"), "junction");
+  const contentHash = createHash("sha256").update("x\n").digest("hex");
+  const indexer = createCoreIndexer(db, root);
+  for (const path of [
+    "../outside.ts",
+    ".env",
+    "types.d.ts",
+    "note.md",
+    "missing.ts",
+    "src",
+    "",
+    // The same file under names that are not its stored path.
+    "alias/a.ts",
+    "src\\a.ts",
+    "./src/a.ts",
+  ]) {
+    const file = { path, contentHash, parseError: "crashed" };
+    assert.equal(recordUnparsable({ db, root, indexer }, file), false, path);
+  }
+  const rows = db.prepare("SELECT path, parse_error FROM files").all();
+  assert.deepEqual(
+    rows.map((row) => [row["path"], row["parse_error"]]),
+    [["src/a.ts", null]],
+  );
+});

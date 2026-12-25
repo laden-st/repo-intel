@@ -5,7 +5,7 @@ import type { Database } from "../db/sqlite.ts";
 /** Greater than any character, so that `[query, query + LAST_CHARACTER)` holds every prefix match. */
 const LAST_CHARACTER = "\u{10FFFF}";
 
-const MAX_LIMIT = 500;
+export const MAX_SYMBOL_LIMIT = 500;
 
 export interface FindSymbolsOptions {
   /** From 1 to 500. Default: 50. */
@@ -21,7 +21,7 @@ export function findSymbols(
   query: string,
   { limit = 50 }: FindSymbolsOptions = {},
 ): CodeSymbol[] {
-  assertLimit(limit, MAX_LIMIT);
+  assertLimit(limit, MAX_SYMBOL_LIMIT);
   if (query === "") return [];
   return db
     .prepare(

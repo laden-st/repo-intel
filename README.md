@@ -3,9 +3,9 @@
 Local, offline-first index of a TypeScript/JavaScript repository, meant to answer questions about
 its code from a CLI, an MCP server and a web UI.
 
-**Status:** `@repo-intel/core` scans a repository incrementally, extracts symbols, imports and exports,
-resolves imports, answers questions about the dependency graph and searches the code by text and, if
-wanted, by meaning. The CLI, the MCP server and the web UI do not exist yet.
+**Status:** the `repo-intel` command line scans a repository, answers questions about its imports, exports
+and symbols, and searches the code by text and, if wanted, by meaning. It is built on `@repo-intel/core`. The
+MCP server and the web UI do not exist yet.
 
 ## Setup
 
@@ -33,10 +33,59 @@ downloads about 23 MB on first use, to `~/.cache/repo-intel/models` or to `REPO_
 REPO_INTEL_REAL_EMBEDDINGS=1 pnpm test                  # PowerShell: $env:REPO_INTEL_REAL_EMBEDDINGS = "1"
 ```
 
+## Command line
+
+```sh
+node packages/cli/src/index.ts index --repo <path>              # scan, then embed what is new
+node packages/cli/src/index.ts search "user name" --repo <path>
+```
+
+From the root of this repository, `pnpm --silent repo-intel <command>` is the same. With
+`pnpm --filter @repo-intel/cli start <command>`, relative paths start at `packages/cli`, so give `--repo` as an
+absolute path.
+
+| Command                            | What it does                                                                                                          |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `index`                            | Brings the index up to date. `--no-vectors` leaves out the embeddings and does not load the model; `--batch-size <n>` |
+| `status`                           | What the index holds, files that could not be parsed, `tsconfig.json` files that could not be loaded                  |
+| `search <query>`                   | `--limit <n>`, `--path <prefix>`, `--lang <language>`, `--fts-only` (or `--no-vectors`)                               |
+| `symbol <query>`                   | Symbols by name or the start of a name. `--limit <n>`                                                                 |
+| `deps <path>`, `dependents <path>` | What a file imports, and what imports it. `--no-type-only`                                                            |
+| `cycles`                           | Files that import each other. `--include-type-only`                                                                   |
+| `impact <path>`                    | Every file that a change can affect. `--depth <n>`, `--no-type-only`                                                  |
+| `export <path> <name>`             | The declaration behind an export                                                                                      |
+| `cite <citation>`                  | Checks `src/a.ts:10-20`                                                                                               |
+
+Every command takes `--repo <path>` (default: the current directory), `--db <path>`, `--json` and `--help`. A
+`<path>` is relative to the repository, and one that leads out of it or to a secret is refused. An argument that
+starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
+
+- **The index** is `<repo>/.repo-intel/index.db`, with a `.gitignore` next to it. It holds the source code of the
+  repository. Only `index` creates or changes it; the other commands fail if it is missing.
+- **The model** is about 23 MB. `index` downloads it from huggingface.co on first use, unless `--no-vectors` or
+  `--offline` is given, and keeps it in `~/.cache/repo-intel/models` or `--cache-dir`. `search` needs it only if the
+  index has embeddings. If it cannot be had, the index is complete all the same, and the reason is in `stderr` and in
+  `embedError`. With `--no-vectors`, no command uses the network.
+- **Output:** `stdout` holds the result alone, with `--json` as one document that matches a schema in
+  `contracts.ts`. Progress and errors go to `stderr`; after an error, `stdout` is empty.
+- **Exit codes:** 0 done, also if files could not be parsed or embedded; 1 failed, or the citation is not valid;
+  2 wrong usage; 130 interrupted. After Ctrl+C, what was finished is kept, and the next `index` goes on from there.
+- **Files that crash the parser** cost one restart of the scan. They are listed as `Parser crashed` and left alone
+  until they change. After 50 of them in one run, `index` stops with 1; run it again to go on.
+
 ## Repository map
 
 | Path                                      | Contents                                                                                  |
 | ----------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `packages/cli/src/index.ts`               | Entry point of the `repo-intel` command                                                   |
+| `packages/cli/src/run.ts`                 | Runs a command; exit codes                                                                |
+| `packages/cli/src/args.ts`                | Commands, options and help, read with `parseArgs`                                         |
+| `packages/cli/src/commands/`              | `index`, `search`, and the commands that only read (`query.ts`)                           |
+| `packages/cli/src/interrupt.ts`           | Turns Ctrl+C into an abort                                                                |
+| `packages/cli/src/scan/`                  | Scans in a child process and goes on after a crash of the parser                          |
+| `packages/cli/src/location.ts`            | Where the index is, and opening it                                                        |
+| `packages/cli/src/output.ts`              | JSON and text output without control characters                                           |
+| `packages/cli/test/`                      | Tests that run the command as a process, without network                                  |
 | `packages/core/src/index.ts`              | Public API of `@repo-intel/core`                                                          |
 | `packages/core/src/contracts.ts`          | Zod schemas and types of every public output                                              |
 | `packages/core/src/db/open.ts`            | `openDatabase()`: pragmas, `sqlite-vec`, migrations                                       |
@@ -46,13 +95,14 @@ REPO_INTEL_REAL_EMBEDDINGS=1 pnpm test                  # PowerShell: $env:REPO_
 | `packages/core/src/db/code.ts`            | Writes `symbols`, `imports` and `exports`                                                 |
 | `packages/core/src/db/chunks.ts`          | Writes `chunks` and `chunks_fts`; pending and finished embeddings                         |
 | `packages/core/src/db/state.ts`           | Reads and writes `index_state`                                                            |
+| `packages/core/src/db/status.ts`          | `getIndexStatus()`                                                                        |
 | `packages/core/src/db/limits.ts`          | `assertLimit()`: checks a limit before SQLite gets it                                     |
 | `packages/core/src/db/transaction.ts`     | `withTransaction()`, and batches of small units of work                                   |
 | `packages/core/src/db/vector.ts`          | Loads `sqlite-vec`; creates, resets and cleans up `chunks_vec`                            |
 | `packages/core/src/fs/paths.ts`           | `openRepoRoot()`, `resolveInRepo()`: confinement of every path input                      |
 | `packages/core/src/fs/policy.ts`          | What is never indexed: names, binary, minified, private keys, size; languages             |
 | `packages/core/src/fs/walk.ts`            | Directory walk with nested `.gitignore` support                                           |
-| `packages/core/src/fs/scan.ts`            | `scanRepo()`: finds what changed and hands it to the indexer                              |
+| `packages/core/src/fs/scan.ts`            | `scanRepo()`: finds what changed and hands it to the indexer; `recordUnparsable()`        |
 | `packages/core/src/ast/indexer.ts`        | `createCoreIndexer()`, `INDEXER_VERSION`, repeated import resolution                      |
 | `packages/core/src/ast/parse.ts`          | `parseFile()`: runs `oxc-parser` on one file                                              |
 | `packages/core/src/ast/symbols.ts`        | Declarations with their range, signature and JSDoc                                        |
@@ -92,6 +142,10 @@ const result = scanRepo({ db, root, indexer });
 const { path } = resolveInRepo(root, "src\\index.ts"); // "src/index.ts"
 resolveExportChain(db, path, "add"); // target: { path: "src/utils/math.ts", exportName: "add" }
 ```
+
+`openDatabase(path, { readOnly: true })` opens an existing index without changing it. A program that scans code it
+does not trust has to call `scanRepo()` in a process of its own, as the command line does: a deeply nested file
+ends the process. `recordUnparsable()` then marks the file, so that the next scan leaves it out.
 
 ### Incremental scan
 

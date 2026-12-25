@@ -5,7 +5,7 @@ import { withTransaction } from "../db/transaction.ts";
 import { isSameSpace, isUsableVector, readEmbeddingSpace, resetVectorTable } from "../db/vector.ts";
 import type { Embedder } from "./embedder.ts";
 
-const MAX_BATCH_SIZE = 256;
+export const MAX_BATCH_SIZE = 256;
 
 export interface EmbedOptions {
   db: Database;
@@ -18,6 +18,8 @@ export interface EmbedOptions {
    */
   batchSize?: number;
   signal?: AbortSignal;
+  /** Called after each batch with the number of chunks done and still to do. */
+  onProgress?: (done: number, pending: number) => void;
 }
 
 /**
@@ -33,6 +35,7 @@ export async function embedPendingChunks({
   embedder,
   batchSize = 8,
   signal,
+  onProgress,
 }: EmbedOptions): Promise<EmbedResult> {
   if (vectors.vectorMode !== "available") {
     throw new Error(`Vectors cannot be stored: ${vectors.reason}`);
@@ -75,6 +78,7 @@ export async function embedPendingChunks({
         else result.skipped++;
       }
     });
+    onProgress?.(result.embedded + result.skipped, countPendingChunks(db));
   }
   return EmbedResultSchema.parse({ ...result, pending: countPendingChunks(db), reset });
 }

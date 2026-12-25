@@ -1,3 +1,6 @@
+import * as z from "zod";
+
+import { RepoPathSchema } from "../contracts.ts";
 import type { Database } from "./sqlite.ts";
 
 /** Facts about the index as a whole, kept in `index_state`. */
@@ -13,6 +16,11 @@ export type StateKey =
 export function readState(db: Database, key: StateKey): string | undefined {
   const row = db.prepare("SELECT value FROM index_state WHERE key = ?").get(key);
   return row && String(row["value"]);
+}
+
+/** Every `tsconfig.json` that could not be loaded when imports were resolved last. */
+export function readBrokenConfigs(db: Database): string[] {
+  return z.array(RepoPathSchema).parse(JSON.parse(readState(db, "broken_configs") ?? "[]"));
 }
 
 export function writeState(db: Database, key: StateKey, value: string): void {

@@ -20,7 +20,7 @@ import { PathError } from "../fs/paths.ts";
 import type { Embedder } from "./embedder.ts";
 import { toFtsExpression, toQueryTerms } from "./terms.ts";
 
-const MAX_LIMIT = 100;
+export const MAX_SEARCH_LIMIT = 100;
 /** The usual constant of reciprocal rank fusion: how fast the weight of a rank falls. */
 const RRF_K = 60;
 /** Results taken from each source before they are combined. */
@@ -62,7 +62,7 @@ export async function searchCodeHybrid(
   { vectors, embedder, ...options }: HybridSearchOptions,
 ): Promise<SearchResult> {
   // Checked first, so that a wrong call does not cost an embedding.
-  parseOptions(options);
+  parseSearchOptions(options);
   return combine(db, query, options, await embedQuery(db, query, vectors, embedder));
 }
 
@@ -75,11 +75,10 @@ async function embedQuery(
   embedder: Embedder | undefined,
 ): Promise<QueryVector> {
   if (vectors.vectorMode !== "available") return { vectorReason: vectors.reason };
-  if (!embedder) return { vectorReason: "No embedder was given" };
-  if (query.trim() === "") return { vectorReason: "The query is empty" };
-
   const problem = findSpaceProblem(db, embedder);
   if (problem !== undefined) return { vectorReason: problem };
+  if (!embedder) return { vectorReason: "No embedder was given" };
+  if (query.trim() === "") return { vectorReason: "The query is empty" };
 
   let vector: Float32Array | undefined;
   try {
@@ -95,11 +94,11 @@ async function embedQuery(
   return lateProblem === undefined ? { vector } : { vectorReason: lateProblem };
 }
 
-function findSpaceProblem(db: Database, embedder: Embedder): string | undefined {
+function findSpaceProblem(db: Database, embedder: Embedder | undefined): string | undefined {
   const space = readEmbeddingSpace(db);
   const hasVectors = db.prepare("SELECT 1 FROM chunks WHERE embed_status = 'done' LIMIT 1").get();
   if (!space || !hasVectors) return "No chunk has been embedded yet";
-  if (isSameSpace(space, embedder)) return undefined;
+  if (!embedder || isSameSpace(space, embedder)) return undefined;
   return `The index has vectors of ${space.model} (${space.dtype}), not of ${embedder.model} (${embedder.dtype})`;
 }
 
@@ -109,7 +108,7 @@ function combine(
   options: SearchOptions,
   { vector, ...rest }: QueryVector,
 ): SearchResult {
-  const { limit, filter } = parseOptions(options);
+  const { limit, filter } = parseSearchOptions(options);
   const terms = toQueryTerms(query);
   const candidates = Math.min(Math.max(limit * CANDIDATES_PER_HIT, MIN_CANDIDATES), MAX_NEIGHBORS);
   const byText = terms.length === 0 ? [] : findByText(db, terms, filter, candidates);
@@ -192,11 +191,12 @@ function findByVector(db: Database, vector: Float32Array, filter: Filter, limit:
     .map((row) => Number(row["id"]));
 }
 
-function parseOptions({ limit = 10, pathPrefix = "", language }: SearchOptions): {
+/** Throws for an invalid option. Exported to check options before an index is opened. */
+export function parseSearchOptions({ limit = 10, pathPrefix = "", language }: SearchOptions): {
   limit: number;
   filter: Filter;
 } {
-  assertLimit(limit, MAX_LIMIT);
+  assertLimit(limit, MAX_SEARCH_LIMIT);
   return {
     limit,
     filter: {

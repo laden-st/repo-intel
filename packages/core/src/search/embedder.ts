@@ -11,7 +11,7 @@ export interface Embedder extends EmbeddingSpace {
 }
 
 export interface TransformersEmbedder extends Embedder {
-  /** Frees the memory of the model. */
+  /** Frees the memory of the model, after the texts that are being embedded. */
   dispose(): Promise<void>;
 }
 
@@ -20,6 +20,8 @@ export interface TransformersEmbedderOptions {
   cacheDir?: string;
   /** Never use the network; fails if the model is not in `cacheDir`. */
   offline?: boolean;
+  /** Called before the model is downloaded. */
+  onDownload?: () => void;
 }
 
 /**
@@ -30,6 +32,13 @@ const MODEL = "Xenova/all-MiniLM-L6-v2";
 const REVISION = "751bff37182d3f1213fa05d7196b954e230abad9";
 const DIMENSIONS = 384;
 const DTYPE = "q8";
+/** What `createTransformersEmbedder()` produces, known without loading the model. */
+export const TRANSFORMERS_SPACE = {
+  model: `${MODEL}@${REVISION}`,
+  dimensions: DIMENSIONS,
+  dtype: DTYPE,
+} as const satisfies EmbeddingSpace;
+
 const TASK = "feature-extraction";
 const MODEL_FILES = [
   "config.json",
@@ -45,6 +54,7 @@ const MODEL_FILES = [
 export async function createTransformersEmbedder({
   cacheDir = join(homedir(), ".cache", "repo-intel", "models"),
   offline = false,
+  onDownload,
 }: TransformersEmbedderOptions = {}): Promise<TransformersEmbedder> {
   // Where the library puts this revision.
   const directory = resolve(cacheDir, MODEL, REVISION);
@@ -55,6 +65,7 @@ export async function createTransformersEmbedder({
     );
   }
 
+  if (!isCached) onDownload?.();
   const { env, pipeline } = await import("@huggingface/transformers");
   // Whatever `cache_dir` says, a download also leaves a copy of config.json here. The default is a
   // directory inside node_modules.
@@ -70,20 +81,23 @@ export async function createTransformersEmbedder({
         cache_dir: cacheDir,
         revision: REVISION,
       });
+  let running: Promise<unknown> = Promise.resolve();
   return {
-    model: `${MODEL}@${REVISION}`,
-    dimensions: DIMENSIONS,
-    dtype: DTYPE,
+    ...TRANSFORMERS_SPACE,
     async embed(texts) {
       if (texts.length === 0) return [];
       // By default the pipeline returns one vector per token, not normalized.
-      const { data } = await extract([...texts], { pooling: "mean", normalize: true });
+      const extraction = extract([...texts], { pooling: "mean", normalize: true });
+      running = extraction.catch(() => {});
+      const { data } = await extraction;
       if (!(data instanceof Float32Array) || data.length !== texts.length * DIMENSIONS) {
         throw new Error(`${MODEL} returned ${data.length} values for ${texts.length} texts`);
       }
       return texts.map((_, i) => data.slice(i * DIMENSIONS, (i + 1) * DIMENSIONS));
     },
     async dispose() {
+      // An aborted caller does not wait for its last batch, but the model must not go away under it.
+      await running;
       await extract.dispose();
     },
   };

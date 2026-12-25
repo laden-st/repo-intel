@@ -7,7 +7,8 @@
     "typecheck": "pnpm -r run typecheck && tsc -p fixtures/sample-ts-repo",
     "lint": "oxlint && oxfmt --check",
     "format": "oxfmt",
-    "test": "pnpm -r run test"
+    "test": "pnpm -r run test",
+    "repo-intel": "node packages/cli/src/index.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

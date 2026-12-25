@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -223,4 +224,49 @@ test("a transaction batch undoes only the unit that failed and commits when it i
   eager.commitIfDue();
   assert.equal(db.isTransaction, false);
   assert.deepEqual(numbers(), [1, 3, 4]);
+});
+
+test("a read-only connection neither creates, upgrades nor changes an index", (t) => {
+  const location = join(createTempDirectory(t), "index.db");
+  assert.throws(() => openDatabase(location, { readOnly: true }), /unable to open/);
+  assert.equal(existsSync(location), false);
+
+  const writer = openDatabase(location);
+  writer.db.exec("INSERT INTO index_state VALUES ('tree_state', 'x')");
+  writer.db.close();
+  const before = readFileSync(location);
+  const { db, vectors } = openDatabase(location, { readOnly: true });
+  onCleanup(t, () => db.close());
+  assert.equal(vectors.vectorMode, "available");
+  assert.equal(db.prepare("SELECT value FROM index_state").get()?.["value"], "x");
+  assert.throws(() => db.exec("DELETE FROM index_state"), /readonly/);
+  assert.deepEqual(readFileSync(location), before);
+});
+
+test("a read-only connection refuses another schema version instead of upgrading it", (t) => {
+  for (const version of [1, 2] as const) {
+    const location = join(createTempDirectory(t), "index.db");
+    const { db } = openDatabase(location);
+    downgrade(db, version);
+    db.close();
+    const open = () => openDatabase(location, { readOnly: true });
+    assert.throws(open, new RegExp(`schema version ${version}, but 3 is needed`));
+  }
+});
+
+test("the schema of an index cannot make a reader use tables with side effects", (t) => {
+  const location = join(createTempDirectory(t), "index.db");
+  const writer = openDatabase(location);
+  writer.db.exec(`
+    CREATE VIRTUAL TABLE hostile USING vec0(embedding float[1]);
+    ALTER TABLE index_state RENAME TO real_state;
+    CREATE VIEW index_state AS SELECT 'tree_state' AS key, rowid AS value FROM hostile;
+  `);
+  writer.db.close();
+  const { db } = openDatabase(location, { readOnly: true });
+  onCleanup(t, () => db.close());
+  assert.throws(
+    () => db.prepare("SELECT value FROM index_state").all(),
+    /unsafe use of virtual table/,
+  );
 });

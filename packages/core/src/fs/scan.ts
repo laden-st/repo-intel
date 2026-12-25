@@ -3,11 +3,17 @@ import { lstatSync, readFileSync, type Stats } from "node:fs";
 import { join } from "node:path";
 
 import type { Language, ScanResult, ScanWarning, SkippedPath } from "../contracts.ts";
-import { createFileStore, type FileStamp, type KnownFile } from "../db/files.ts";
+import { createFileStore, type FileStamp, type FileStore, type KnownFile } from "../db/files.ts";
 import type { Database } from "../db/sqlite.ts";
 import { createTransactionBatch, withTransaction } from "../db/transaction.ts";
-import type { RepoRoot } from "./paths.ts";
-import { inspectContent, isResolverConfig, MAX_CONFIG_BYTES, MAX_FILE_BYTES } from "./policy.ts";
+import { PathError, resolveInRepo, type RepoRoot } from "./paths.ts";
+import {
+  detectLanguage,
+  inspectContent,
+  isResolverConfig,
+  MAX_CONFIG_BYTES,
+  MAX_FILE_BYTES,
+} from "./policy.ts";
 import { isNotFound, unreadable, walkRepo, type FoundFile, type WalkEntry } from "./walk.ts";
 
 /**
@@ -18,11 +24,18 @@ const MTIME_GRANULARITY_MS = 2000;
 
 const TRANSACTION_MS = 250;
 
+/** How a file compares with the previous scan. An unchanged one is parsed for a new indexer version. */
+export type FileChange = "added" | "changed" | "unchanged";
+
 export interface SourceFile {
   fileId: number;
   path: string;
   language: Language;
   source: string;
+  contentHash: string;
+  change: FileChange;
+  /** Set if the parser must not get this content: store it without symbols, with this error. */
+  parseError?: string;
 }
 
 export interface FileIndexer {
@@ -173,22 +186,78 @@ export function scanRepo({ db, root, indexer }: ScanOptions): ScanResult {
     }
 
     const { source, lineCount } = inspected;
-    const { parseError } = batch.run(() => {
-      const indexerVersion = indexer.version;
-      const row = { ...stamp, path, language, contentHash, lineCount, indexerVersion };
-      const fileId = files.save(row);
-      const outcome = indexer.index({ fileId, path, language, source });
-      if (outcome.parseError !== undefined) files.setParseError(fileId, outcome.parseError);
-      return outcome;
-    });
+    let change: FileChange = "added";
+    if (previous) change = isSameContent ? "unchanged" : "changed";
+    const file = { path, language, source, contentHash, change };
+    const { parseError } = batch.run(() => storeFile(files, indexer, file, stamp, lineCount));
     gone.delete(path);
     result.parsed++;
+    result[change]++;
     if (parseError !== undefined) result.parseErrors.push({ path, message: parseError });
-
-    if (!previous) result.added++;
-    else if (isSameContent) result.unchanged++;
-    else result.changed++;
   }
+}
+
+/** Call it in a transaction. */
+function storeFile(
+  files: FileStore,
+  indexer: FileIndexer,
+  file: Omit<SourceFile, "fileId">,
+  stamp: FileStamp,
+  lineCount: number,
+): { parseError?: string } {
+  const { path, language, contentHash } = file;
+  const indexerVersion = indexer.version;
+  const fileId = files.save({ ...stamp, path, language, contentHash, lineCount, indexerVersion });
+  const outcome = indexer.index({ ...file, fileId });
+  if (outcome.parseError !== undefined) files.setParseError(fileId, outcome.parseError);
+  return outcome;
+}
+
+export interface UnparsableFile {
+  path: string;
+  /** Of the content that the parser failed on. */
+  contentHash: string;
+  parseError: string;
+}
+
+/**
+ * Stores a file without giving it to the parser, as if it had a syntax error. Scans then leave it alone
+ * until it changes. This is for a file that ended the process of a scan, so `path` can come from
+ * outside. Returns false and stores nothing if the file is not there any more, has other content or may
+ * not be indexed.
+ */
+export function recordUnparsable(
+  { db, root, indexer }: ScanOptions,
+  { path, contentHash, parseError }: UnparsableFile,
+): boolean {
+  let stats: Stats;
+  let content: Buffer;
+  try {
+    const file = resolveInRepo(root, path);
+    if (file.path !== path) return false;
+    stats = lstatSync(file.absolutePath);
+    if (!stats.isFile() || stats.size > MAX_FILE_BYTES) return false;
+    content = readFileSync(file.absolutePath);
+  } catch (error) {
+    if (error instanceof PathError || isNotFound(error)) return false;
+    throw error;
+  }
+  const language = detectLanguage(path);
+  const inspected = inspectContent(content);
+  if (language === undefined || inspected.skipReason) return false;
+  if (createHash("sha256").update(content).digest("hex") !== contentHash) return false;
+
+  const { source, lineCount } = inspected;
+  const files = createFileStore(db);
+  const stamp = {
+    size: stats.size,
+    mtimeMs: stats.mtimeMs,
+    ctimeMs: stats.ctimeMs,
+    readAtMs: Date.now(),
+  };
+  const file = { path, language, source, contentHash, change: "changed", parseError } as const;
+  withTransaction(db, () => storeFile(files, indexer, file, stamp, lineCount));
+  return true;
 }
 
 function isProvablyUnchanged(previous: KnownFile, stats: Stats): boolean {
