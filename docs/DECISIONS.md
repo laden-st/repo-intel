@@ -587,3 +587,17 @@
   scan, because only there can a slow search be told from a file that hangs: about 0.7 ms each, 0.2 s for the 286 of vite. An
   import that names a package but no file in it costs 0.4 ms instead of 0.01 ms. A file of 2 MiB made of nothing else would
   exceed the 60 s of 23 and be left out.
+
+## 36. The server listens on port 4783 by default
+
+- **Decision:** `repo-intel-server` uses port 4783 unless `--port` names another, and so does the proxy of the web UI
+  unless `VITE_API_TARGET` does. The number is written in both places, since `web` does not import `server`; a test holds
+  that of the server.
+- **Why:** it was 4317, the standard port of OpenTelemetry (OTLP over gRPC). Whoever runs a collector could not start the
+  server, and programs with OpenTelemetry would have sent their data to it. 4783 lies in a range that IANA lists as
+  unassigned (4775-4783, registry of 2026-12-24).
+- **Rejected alternatives:** 4318, which is OTLP over HTTP; 49152 and above, from which Windows takes ports for outgoing
+  connections; port 0 by default, since the web UI has to know the address.
+- **Trade-off:** unassigned does not mean unused, and Windows can be set up to take ports for outgoing connections from
+  1024 on. If the port is taken, the server says so and ends; `--port` helps. Scripts and MCP clients that name the
+  old port have to be changed.

@@ -20,7 +20,7 @@ export class RequestError extends Error {
 /** Not only a lost connection: the proxy answers with an empty body if the server is not running. */
 export function toUnreachable(cause: unknown): RequestError {
   const message =
-    "The API does not answer. Start repo-intel-server for a repository. This page looks for it on port 4317, unless VITE_API_TARGET names another address.";
+    "The API does not answer. Start repo-intel-server for a repository. This page looks for it on port 4783, unless VITE_API_TARGET names another address.";
   return new RequestError("UNREACHABLE", message, { cause });
 }
 

@@ -11,7 +11,8 @@ import { HOST } from "./serve.ts";
 
 export { UsageError };
 
-const DEFAULT_PORT = 4317;
+/** Not assigned by IANA. See ADR 36. */
+const DEFAULT_PORT = 4783;
 const MAX_PORT = 65_535;
 
 export const HELP = `Serves the index of a repository over HTTP, to programs on this machine only.

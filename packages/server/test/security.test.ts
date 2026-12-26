@@ -157,7 +157,7 @@ test("other machines cannot connect", async (t) => {
 
 test("the command line cannot open the server to others", () => {
   const defaults = parseServerOptions([]);
-  assert.deepEqual([defaults.port, defaults.corsOrigins, defaults.help], [4317, [], false]);
+  assert.deepEqual([defaults.port, defaults.corsOrigins, defaults.help], [4783, [], false]);
   assert.deepEqual(defaults.context, {
     repoRoot: ".",
     dbPath: undefined,

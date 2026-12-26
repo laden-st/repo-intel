@@ -120,7 +120,7 @@ A resource over 1,000,000 characters is refused.
 ## HTTP server
 
 ```sh
-node packages/server/src/index.ts --repo <path>                 # http://127.0.0.1:4317
+node packages/server/src/index.ts --repo <path>                 # http://127.0.0.1:4783
 ```
 
 It takes the options of the MCP server and `--port <n>` (0 for any free port). It prints its address to `stdout` and
@@ -160,12 +160,12 @@ The server is for programs on this machine only, and any of them can use it: the
 It needs the HTTP server, and an index that exists already:
 
 ```sh
-node packages/server/src/index.ts --repo <path>                 # http://127.0.0.1:4317
+node packages/server/src/index.ts --repo <path>                 # http://127.0.0.1:4783
 pnpm --filter @repo-intel/web dev                               # http://127.0.0.1:5173
 ```
 
 `pnpm build` and `pnpm --filter @repo-intel/web preview` show the built page on port 4173. Both pass `/api` on to
-`http://127.0.0.1:4317`, or to the address in the environment variable `VITE_API_TARGET`. The server needs no
+`http://127.0.0.1:4783`, or to the address in the environment variable `VITE_API_TARGET`. The server needs no
 `--cors-origin` for that. The page has to be opened as `127.0.0.1` or `localhost` with its own port; under any other
 address the server refuses its requests, as it does those of other websites. The page loads nothing from other hosts.
 

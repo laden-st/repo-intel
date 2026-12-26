@@ -5,7 +5,7 @@ import { defineConfig, loadEnv, type Plugin } from "vite";
 import { createApiProxy } from "./proxy.ts";
 
 const HOST = "127.0.0.1";
-const DEFAULT_API = "http://127.0.0.1:4317";
+const DEFAULT_API = "http://127.0.0.1:4783";
 
 /** Names and code from a repository are shown as text. Should that ever fail, nothing foreign may run. */
 const CONTENT_SECURITY_POLICY = [
