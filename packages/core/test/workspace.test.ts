@@ -314,6 +314,8 @@ test("chooses the entry of a package as Node.js does", () => {
   assert.deepEqual(sourcesOf(patterns, "./features/"), []);
   assert.deepEqual(sourcesOf(patterns, "./$&"), ["src/$&.js"], "not a replacement pattern");
   assert.deepEqual(sourcesOf({ "./a": "./a.js", "./*/*": "./b.js" }, "./x/y"), []);
+  // Too long for a path. The star must not stay: except on Windows, it can be a part of a name.
+  assert.deepEqual(sourcesOf(patterns, `./${"x".repeat(5000)}`), []);
 
   // What is not understood has no source, and nothing less specific takes its place.
   assert.deepEqual(sourcesOf(["./a.js"]), []);

@@ -14,7 +14,7 @@ import { createImportResolver, type ImportResolver, type ResolvedImport } from "
  * an `oxc-parser` upgrade that changes the tree. The next scan then parses every file again; chunks
  * that come out the same keep their embeddings.
  */
-export const INDEXER_VERSION = "3";
+export const INDEXER_VERSION = "4";
 
 const UNKNOWN_TARGET: ResolvedImport = { resolution: "unresolved", path: null };
 const PATHS_NOT_APPLIED = "Could not be loaded; its path aliases are not applied";
@@ -54,7 +54,7 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
       const symbolIds = store.replace(fileId, parsed, ({ specifier, kind, isComputed }) =>
         isComputed ? UNKNOWN_TARGET : currentResolver().resolve(path, specifier, kind),
       );
-      // A file with a syntax error has no symbols, but its lines can still be searched.
+      // After most syntax errors a file has no symbols, but its lines can still be searched.
       chunks.replace(fileId, path, chunkFile(path, source, parsed.symbols), symbolIds);
       resolvedFiles.add(fileId);
       return parsed.parseError === undefined ? {} : { parseError: parsed.parseError };

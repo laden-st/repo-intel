@@ -235,6 +235,13 @@ test("a syntax error is reported instead of thrown", () => {
   assert.deepEqual([parsed.symbols, parsed.imports, parsed.exports], [[], [], []]);
 });
 
+test("after an error that the parser recovers from, everything else is still found", () => {
+  const source = 'import { b } from "./b";\nexport function f(a?: string, c: string) {}\n';
+  const { parseError, symbols, imports, exports } = parseFile("recovered.ts", source);
+  assert.match(parseError ?? "", /required parameter/);
+  assert.deepEqual([symbols.length, imports[0]?.specifier, exports.length], [1, "./b", 1]);
+});
+
 test("imports: every form, with its kind, names and type-only flag", () => {
   const { imports } = parseFile(
     "imports.ts",

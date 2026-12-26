@@ -116,12 +116,13 @@ function selectTarget(
   return undefined;
 }
 
-function fillPattern(target: string, star: string | undefined): string {
+/** Puts `star` in the place of every `*`. Empty if that is too long, which is not a safe target. */
+export function fillPattern(target: string, star: string | undefined): string {
   if (star === undefined) return target;
   const parts = target.split("*");
   // Checked first: many stars and a long specifier would make a string that does not fit in memory.
   const length = target.length + star.length * (parts.length - 1);
-  return length > MAX_TARGET_LENGTH ? target : parts.join(star);
+  return length > MAX_TARGET_LENGTH ? "" : parts.join(star);
 }
 
 function isSafeTarget(target: string): boolean {
