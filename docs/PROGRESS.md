@@ -3,8 +3,8 @@
 Where the work stands, so that any session can go on from here. Decisions belong in
 [DECISIONS.md](DECISIONS.md); this file is only about what is done, what is next and what is not known.
 
-**Now:** M0 is done and waits for the owner's yes to commit (2026-12-26). Nothing is committed. **Next step:** M1, in a
-new session, after the questions marked "before M1" below.
+**Now:** M1 is done and waits for the owner's yes to commit (2026-12-26). Nothing of it is committed. It is meant as two
+commits: the links, and the port. **Next step:** M2, in a new session, after the questions marked "before M2" below.
 
 ## Rules for every milestone
 
@@ -51,7 +51,7 @@ do with an entry leading outside work again, and so does `references: [{ "path":
 **Weak spots**
 
 - The checks in `resolve.ts` have to foresee what `oxc-resolver` does with a name. Both rounds of review found ways around
-  them, so there may be more. M1 should first look for a way to give the resolver less to decide.
+  them, so there may be more. M1 gave the resolver less to decide, and found more of them.
 - The fixes after the second round (names that Windows changes, devices, `/x` without a drive) have tests, but nobody else
   has looked at them.
 - Not tried: whether `exports` of a package in `node_modules` can end the process like `imports` could. The scan runs in a
@@ -62,19 +62,75 @@ do with an entry leading outside work again, and so does `references: [{ "path":
 **Not verified:** anything on Linux or macOS. One test runs only there and has never been run: that `C:/x` and `\x` are not
 looked for in `node_modules`.
 
+## M1: done
+
+On top of `75bd10d`. No remote.
+
+| Check                              | Result                                                                                                      |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `pnpm typecheck`, `pnpm lint`      | exit 0, one run at the end                                                                                  |
+| Tests: core, cli, mcp, server, web | 222 + 20 + 19 + 23 + 16 = 300 pass, 0 fail, 3 skipped                                                       |
+| Skipped                            | the real embedding model (opt-in); `SIGTERM` of `repo-intel-mcp` (Windows); a drive as a name (not Windows) |
+
+**Changed files, links:** in `packages/core/src` `fs/paths.ts`, `ast/lookups.ts` (new), `ast/resolve.ts` and `ast/indexer.ts`
+(`INDEXER_VERSION` `"5"`); in `packages/core/test` `helpers`, `paths` and `resolve`; `README.md`; ADR 6 and 11; this file.
+**Port:** `packages/server/src/args.ts` and its test `security`, `packages/web/vite.config.ts`, `packages/web/src/lib/errors.ts`,
+three lines of `README.md`, ADR 36.
+
+**What is closed now**
+
+- A link in a repository is read, and its target checked, before anything touches it: for path inputs, for imports, and for all that
+  `tsconfig.json` and `package.json` name. Of 74 kinds of links, the code before followed 68 to a local pipe, now none.
+- The resolver searches `node_modules` only while it loads a package in `extends`. This answers the question about links deep in
+  `node_modules`: a copy is never opened for an import.
+- `extends: "pkg/CON.json"`, which was left over from M0.
+- On Windows, a relative link behind a junction starts from the junction. Its text can look harmless and lead outside.
+- Both reviews found holes that are older than M1 and need no link at all: `main` in a subdirectory of a package in `extends`, and
+  `__proto__` or half of a surrogate pair as a specifier. The others were names that the resolver cuts in another way
+  (`a/b`, `@/x`, `@s//x`, `x?y`, `x#y`), and `<root>.ts` next to the root.
+- They also found what M1 itself had made slow or endless: many `rootDirs`, links to the own directory, chains of links, a
+  `tsconfig.json` that comes back to itself, tens of thousands of keys. There are limits now (ADR 11).
+
+**One comparison and one measurement,** old code against new, each a scan into an empty index in memory, in turns, the median of
+three. The clones are of 2026-12-26, with nothing installed in them, and are deleted again.
+
+| Repository        | Files | Imports | Targets that changed | Seconds before (range) | Seconds after (range) | Change  |
+| ----------------- | ----- | ------- | -------------------- | ---------------------- | --------------------- | ------- |
+| repo-intel        | 147   | 635     | 0                    | 0.71 (0.65-0.75)       | 0.70 (0.68-0.73)      | -2.1 %  |
+| hono              | 428   | 1453    | 0                    | 2.19 (2.14-2.48)       | 2.26 (2.22-2.70)      | +3.1 %  |
+| trpc              | 1329  | 5854    | 0                    | 5.09 (4.96-5.82)       | 5.90 (5.50-6.43)      | +15.7 % |
+| vite              | 1735  | 4399    | 0                    | 4.84 (4.79-4.91)       | 5.45 (5.37-5.49)      | +12.6 % |
+| typescript-eslint | 2966  | 6471    | 0                    | 8.11 (7.97-8.22)       | 8.80 (8.40-8.90)      | +8.5 %  |
+
+No import target changed. In this repository the links that pnpm makes were in use. The goal was 15 % at most: trpc is just above
+it, and its runs differ by more than that. Only two checks for hostile files were added after the measurement.
+
+**Weak spots**
+
+- The checks still have to foresee what `oxc-resolver` does with a string. Each review found ways around them, and **nobody has
+  looked at the fixes after the second one**. More of the same kind may be left. After an upgrade of the resolver, the
+  tests with the pipe decide.
+- Something that is swapped between check and use is not noticed (ADR 6): a link in place of a file that was checked, for
+  `resolveInRepo()`, for the scan and for the resolver. The time between is short for the first two. For the resolver, a
+  verdict holds for the whole scan.
+- What stays out of control in front of `oxc-resolver` (ADR 11): it looks for `package.json` above the root if there is none
+  inside, for a package in `extends` also for `node_modules` above the root, and for an alias that names the root for
+  `<root>.ts` next to it. No link and no name in the repository decides where that is.
+- An import is lost that would only lead inside: through a link whose target is written in a third way (`subst`, another
+  junction), next to a link to the outside with the same name and another extension, below a `package.json` that is a link to
+  the outside, or with `moduleSuffixes` that do not start with a dot.
+- Random repositories (295 with the final code) found nothing, but they had not found the holes of the reviews either.
+
+**Not verified:** anything on Linux or macOS, where `openPipe()` does not exist and those tests are skipped; short names of
+Windows (`LINKED~1`), which this drive does not make, so the rule for them is untested; a junction to a volume without a letter;
+a repository on a network share.
+
 ## What the planning phase found
 
 Tried with throwaway repositories outside of this one, `oxc-resolver` 11.25.1 and a local named pipe. What M0 settled is left
 out; the numbers are those of Checkpoint 0.
 
-1. **Links to the outside are followed before they are refused**, as ADR 6 and 11 say. One import of such a link
-   visits the pipe twice: from the resolver and from `resolveInRepo()`. `lstat()` and `readlink()` on the link itself
-   do not visit it. The resolver options `symlinks: false` and `restrictions` do not help.
-   - `resolveInRepo()` can be closed without a rewrite: follow the path part by part with `lstat` and `readlink`, and
-     check each target before touching it. The prototype had 0 visits; it costs about 150 µs per call on top of 164 µs,
-     without a cache for directories.
-   - The resolver looks at files on its own (extensions, `index.*`, `node_modules`), so it needs a check in front.
-     Whether links deep inside of `node_modules` can be covered is open: M1 starts with that question.
+1. Links to the outside were followed before they were refused. Settled in M1.
 2. **The TypeScript 7 that is installed can build the packages:** `tsc` with `rewriteRelativeImportExtensions` emitted
    core without an error, so no build tool is needed. The other packages need an explicit `rootDir`. Not rewritten are
    `new URL("child.ts")` in `scan/isolated.ts` and the import of `../package.json` in mcp and server. Careful: with a
@@ -90,27 +146,11 @@ out; the numbers are those of Checkpoint 0.
 | Milestone                       | Goal                                                          | Done when                                                                                                         |
 | ------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | **M0** Close 7D-1 (done)        | The findings on 7D-1, small debts                             | 0 visits to the pipe for all dotted specifiers; no file outside; docs true                                        |
-| **M1** Links (7D-2), port       | No link of a repository leads to the outside, not even a look | 0 visits for every link scenario, or the rest is listed in ADR 11; scans at most 15 % slower                      |
+| **M1** Links, port (done)       | No link of a repository leads to the outside, not even a look | 0 visits for every link scenario, or the rest is listed in ADR 11; scans at most 15 % slower                      |
 | **M2** CI and end-to-end tests  | What was never run is run                                     | Signals pass on Linux; the page works in three browsers; the workflow is ready                                    |
 | **M3** One program, and a build | `repo-intel serve --ui` and `mcp`, installable                | The packed tarball works in an empty directory: index, search, serve, mcp                                         |
 | **M4** Features                 | `jsconfig`, CommonJS, k-hop, watch, git diff, configuration   | Each feature has tests and a run on a real repository                                                             |
 | **M5** Acceptance               | Everything together                                           | All scenarios (CLI, HTTP, MCP, browser) pass on Windows and Linux; what is not verified is listed for the release |
-
-### M1: links that lead outside, and the port
-
-- **Files:** `core/src/fs/paths.ts`, `core/src/ast/resolve.ts`, tests; for the port `server/src/args.ts`,
-  `web/vite.config.ts`, `web/src/lib/errors.ts`, one test, `README.md`. ADR 6 and 11, a new one for the port.
-- **Work:** first a spike of limited size: how much the resolver can be kept from deciding by itself, which of its
-  lookups can meet a link, and what changes if bare imports no longer go through `node_modules` (they end as `external` unless the package is one of the workspace, which
-  ADR 35 handles). Then `resolveInRepo()` and the places that call `realpathSync.native()` themselves; then a check in
-  front of the resolver, with a cache for each scan.
-- **Evidence:** pipe counts for a link as file, as directory, in the middle of a path, behind `paths`, `imports`, `main`
-  and in `node_modules`; resolved imports before and after on this repository and, if allowed, on hono, vite, trpc and
-  typescript-eslint; scan times before and after.
-- **Risks:** links inside of the repository (pnpm) have to keep working; speed; a link that is swapped between check and
-  use stays possible (ADR 6).
-- **Off limits:** another resolver, a patch of `oxc-resolver`.
-- **Agents:** one that only reads and explores the lookups of the resolver, one fresh security review.
 
 ### M2: CI and end-to-end tests
 
@@ -168,9 +208,9 @@ command on. No agents otherwise.
 
 | Item                 | Plan                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------ |
-| `INDEXER_VERSION`    | `"4"` since M0, `"5"` in M4a. M1 bumps it only if the spike changes targets                |
+| `INDEXER_VERSION`    | `"5"` since M1, `"6"` in M4a                                                               |
 | Schema               | Stays at version 3. Nothing planned needs a column: CommonJS exports fit into `exports`    |
-| Port 4317            | Changes in M1, if the owner agrees: it is the standard port of OTLP over gRPC              |
+| Port                 | 4783 since M1 (ADR 36)                                                                     |
 | `MAX_FILE_BYTES`     | Stays at 2 MiB. No finding speaks against it, and the 60 s limit for a file is tuned to it |
 | `MAX_RESOURCE_CHARS` | Stays at 1,000,000 on purpose                                                              |
 | Dependencies         | `playwright` in M2. Nothing else                                                           |
@@ -186,21 +226,17 @@ command on. No agents otherwise.
 
 ## Decisions of the owner
 
-| Needed    | Question                                                                                             | Recommendation                                                          |
-| --------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| before M1 | One measurement of scan times and one comparison of import targets in M1? `CLAUDE.md` asks for a yes | Yes: they are the evidence that links inside of a repository still work |
-| before M1 | Another default port?                                                                                | Yes. The number is to be checked against the IANA list                  |
-| before M1 | Shallow clones of four public monorepos from GitHub, outside of this repository?                     | Yes, without installing anything in them                                |
-| before M2 | `playwright` 1.63.0 as a dev dependency?                                                             | Yes                                                                     |
-| before M2 | Use WSL2, with Node 26.15.1 in a directory of its own?                                               | Yes, otherwise signals stay untested until CI runs                      |
-| before M2 | Will there be a GitHub remote?                                                                       | Without one, the workflow stays untested                                |
-| before M3 | One published package or several? Its name, and the license of the project?                          | One package; name and license are for the owner to choose               |
-| before M4 | Which features first, and are all six wanted?                                                        | M4a, then M4b                                                           |
+| Needed    | Question                                                                    | Recommendation                                            |
+| --------- | --------------------------------------------------------------------------- | --------------------------------------------------------- |
+| before M2 | `playwright` 1.63.0 as a dev dependency?                                    | Yes                                                       |
+| before M2 | Use WSL2, with Node 26.15.1 in a directory of its own?                      | Yes, otherwise signals stay untested until CI runs        |
+| before M2 | Will there be a GitHub remote?                                              | Without one, the workflow stays untested                  |
+| before M3 | One published package or several? Its name, and the license of the project? | One package; name and license are for the owner to choose |
+| before M4 | Which features first, and are all six wanted?                               | M4a, then M4b                                             |
 
 ## Open risks
 
 - The figures from earlier sessions (1,819 restored links, 156 of 365 files, 22 minutes of embedding, 1 s for 20
   searches) were not measured again: the monorepos are not on this machine where it was searched for them.
-- `oxc-resolver` is trusted in the points that were tried with 11.25.1. After an upgrade, the tests with the pipe
-  decide.
+- `oxc-resolver` is trusted in the points that were tried with 11.25.1, see the weak spots of M1.
 - The page has not run in a browser under a test yet.

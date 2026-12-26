@@ -1,8 +1,19 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import {
+  cpSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 
 import { parseSync, rawTransferSupported } from "oxc-parser";
 
@@ -78,6 +89,66 @@ export function createRepo(t: TestContext, files: Record<string, string>): strin
   mkdirSync(repo);
   for (const [path, content] of Object.entries(files)) writeRepoFile(repo, path, content);
   return repo;
+}
+
+export interface Pipe {
+  /** An absolute path like `//server/share`, but without a network. */
+  path: string;
+  /** Since the last call. */
+  countVisits(): Promise<number>;
+}
+
+/** A named pipe of this machine, that notices whoever looks at it. Only for Windows. */
+export function openPipe(t: TestContext): Pipe {
+  const name = `repo-intel-${process.pid}-${Date.now()}`;
+  const state = new Int32Array(new SharedArrayBuffer(8));
+  // In a thread of its own, since whoever reads from the pipe waits for an answer.
+  const worker = new Worker(
+    `const { workerData: { path, state } } = require("node:worker_threads");
+    require("node:net").createServer((visitor) => {
+      Atomics.add(state, 1, 1);
+      visitor.on("error", () => {}).destroy();
+    }).listen(path, () => {
+      Atomics.store(state, 0, 1);
+      Atomics.notify(state, 0);
+    });`,
+    { eval: true, workerData: { path: `\\\\.\\pipe\\${name}`, state } },
+  );
+  onCleanup(t, () => void worker.terminate());
+  assert.notEqual(Atomics.wait(state, 0, 0, 10_000), "timed-out");
+  return {
+    path: `//./pipe/${name}`,
+    async countVisits() {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      return Atomics.exchange(state, 1, 0);
+    },
+  };
+}
+
+/**
+ * Creates links in a repository. A target is a path from its root, or it is taken as it is if it starts
+ * with `..` or `//`; then a slash at its end says that it is a directory. Links from the root to
+ * directories are junctions on Windows. Returns false if this user may not create the others.
+ */
+export function createLinks(repo: string, links: Record<string, string>): boolean {
+  const directories = new Set<string>();
+  for (const [path, target] of Object.entries(links)) {
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    const isFinal = /^(?:\/\/|\.\.)/.test(target);
+    const to = isFinal ? target : join(repo, target);
+    // Not by looking at it, since a pipe counts that.
+    const isDirectory = isFinal
+      ? target.endsWith("/")
+      : directories.has(target) || lstatSync(to, { throwIfNoEntry: false })?.isDirectory();
+    if (isDirectory) directories.add(path);
+    try {
+      symlinkSync(to, join(repo, path), isDirectory ? (isFinal ? "dir" : "junction") : "file");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EPERM") return false;
+      throw error;
+    }
+  }
+  return true;
 }
 
 /** Creates or updates the index of a repository in its default place, and returns where that is. */

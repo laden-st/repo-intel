@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { Worker } from "node:worker_threads";
 
 import { ResolverFactory } from "oxc-resolver";
 
@@ -17,10 +16,11 @@ import {
 } from "../src/index.ts";
 import {
   copyFixture,
+  createLinks,
   createRepo,
   createTempDirectory,
   indexRepo,
-  onCleanup,
+  openPipe,
   writeRepoFile,
 } from "./helpers.ts";
 
@@ -61,33 +61,6 @@ function watchResolver(t: TestContext): string[] {
     return result;
   });
   return found;
-}
-
-/** A named pipe of this machine: an absolute path like `//server/share`, but without a network. */
-function openPipe(t: TestContext): { path: string; countVisits(): Promise<number> } {
-  const name = `repo-intel-${process.pid}-${Date.now()}`;
-  const state = new Int32Array(new SharedArrayBuffer(8));
-  // In a thread of its own, since whoever reads from the pipe waits for an answer.
-  const worker = new Worker(
-    `const { workerData: { path, state } } = require("node:worker_threads");
-    require("node:net").createServer((visitor) => {
-      Atomics.add(state, 1, 1);
-      visitor.on("error", () => {}).destroy();
-    }).listen(path, () => {
-      Atomics.store(state, 0, 1);
-      Atomics.notify(state, 0);
-    });`,
-    { eval: true, workerData: { path: `\\\\.\\pipe\\${name}`, state } },
-  );
-  onCleanup(t, () => void worker.terminate());
-  assert.notEqual(Atomics.wait(state, 0, 0, 10_000), "timed-out");
-  return {
-    path: `//./pipe/${name}`,
-    async countVisits() {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      return Atomics.exchange(state, 1, 0);
-    },
-  };
 }
 
 type Json = Record<string, unknown>;
@@ -456,6 +429,14 @@ test("no package.json, tsconfig.json or specifier makes the resolver look outsid
     ["paths, absolute", { "tsconfig.json": withPaths({ "@x": [secret] }) }, "@x", UNRESOLVED],
     ["paths, with ?", { "tsconfig.json": withPaths({ "@x": [secret] }) }, "@x?raw", EXTERNAL],
     ["paths, with #", { "tsconfig.json": withPaths({ "@x": [secret] }) }, "@x#y", EXTERNAL],
+    // Our code sees neither the first key nor that the others are equal for the resolver.
+    [
+      "__proto__",
+      { "tsconfig.json": withPaths({ ["__proto__"]: [secret] }) },
+      "__proto__",
+      EXTERNAL,
+    ],
+    ["half a pair", { "tsconfig.json": withPaths({ "\ufffd": [secret] }) }, "\ud800", EXTERNAL],
     // These start with a dot, but they are no paths, and the resolver looks for them in `paths`.
     ["paths, .x", { "tsconfig.json": withPaths({ ".x": [secret] }) }, ".x", UNRESOLVED],
     ["paths, .../x", { "tsconfig.json": withPaths({ ".../*": [secret] }) }, ".../x", UNRESOLVED],
@@ -574,6 +555,25 @@ test("a tsconfig.json that leads outside is not loaded, and reported", (t) => {
       "a package and ..",
       { "tsconfig.json": { extends: `pkg/../../${outside}` }, "node_modules/pkg/x.json": {} },
     ],
+    [
+      "main of a package that names the root",
+      {
+        "tsconfig.json": { extends: "pkg" },
+        "node_modules/pkg/package.json": { main: "../.." },
+        "../repo.json": {},
+      },
+    ],
+    [
+      "half of a surrogate pair, which is another name for the resolver",
+      { "tsconfig.json": { extends: "./\ud800.json" }, "\ufffd.json": { extends: outside } },
+    ],
+    ...["main", "tsconfig"].map((field): [string, Record<string, Json | string>] => [
+      `${field} of a directory in a package`,
+      {
+        "tsconfig.json": { extends: "pkg/sub" },
+        "node_modules/pkg/sub/package.json": { [field]: `../../../${outside}` },
+      },
+    ]),
     ["extends, given twice", { "tsconfig.json": twice("extends", outside, "./b"), "b.json": {} }],
     ["references", { "tsconfig.json": { files: [], references: [{ path: outside }] } }],
     [
@@ -732,6 +732,429 @@ test(
 );
 
 test(
+  "no link is followed out of the repository, not even to look at its target",
+  { skip: !onWindows && "Windows only" },
+  async (t) => {
+    const pipe = openPipe(t);
+    const { path } = pipe;
+    const pipes = "//./pipe/";
+    const name = path.split("/").at(-1) ?? "";
+    type Case = [
+      name: string,
+      links: Record<string, string>,
+      specifier: string,
+      files?: Record<string, Json | string>,
+    ];
+    const lib = { "lib/x.ts": "" };
+    const linked = { "node_modules/pkg": "lib" };
+    const cases: Case[] = [
+      ["a file", { "src/x.ts": path }, "./x"],
+      ["a file without extension", { "src/x": path }, "./x"],
+      ["a file by the name of the compiled one", { "src/x.tsx": path }, "./x.js"],
+      ["a file in other case", { "src/X.TS": path }, "./x"],
+      ["a file with a suffix", { "src/x.svg": path }, "./x.svg?url"],
+      ["a file with # in its name", { "src/x#y.ts": path }, "./x#y"],
+      ["a stream", { "src/x.ts": path }, "./x.ts::$DATA"],
+      ["a directory", { "src/x": pipes }, `./x/${name}`],
+      ["a chain", { "src/z.ts": path, "src/y.ts": "src/z.ts", "src/x.ts": "src/y.ts" }, "./x"],
+      ["a chain of directories", { "lib/y": pipes, "src/x": "lib" }, `./x/y/${name}`, lib],
+      ["a file behind a link", { "lib/y.ts": path, "src/x": "lib" }, "./x/y", lib],
+      ["a relative link", { "../x.ts": path, "src/x.ts": "../../x.ts" }, "./x"],
+      // It leads to `x.ts` at the root, but from the junction Windows goes one step further up.
+      [
+        "a relative link behind a junction",
+        { "../x.ts": path, "lib/deep/l.ts": "../../x.ts", j: "lib/deep" },
+        "../j/l",
+        { "x.ts": "", "lib/deep/y.ts": "" },
+      ],
+      ["index", { "src/x/index.ts": path }, "./x"],
+      ...[".", ".?x", ".#x"].map((specifier): Case => [
+        `index of the directory of the file, ${specifier}`,
+        { "src/index.ts": path },
+        specifier,
+      ]),
+      [
+        "package.json of a directory",
+        { "src/x/package.json": path },
+        "./x",
+        { "src/x/index.ts": "" },
+      ],
+      [
+        "package.json next to the file",
+        { "src/x/package.json": path },
+        "./x/y",
+        { "src/x/y.ts": "" },
+      ],
+      ["package.json above", { "lib/package.json": path }, "../lib/x/y", { "lib/x/y.ts": "" }],
+      ["package.json of the importer", { "src/package.json": path }, "pkg"],
+      ["package.json, for a #name", { "package.json": path }, "#x"],
+      ["main", { "src/x/m.ts": path }, "./x", { "src/x/package.json": { main: "./m" } }],
+      [
+        "main, in another of rootDirs",
+        { "gen/x/m.ts": path },
+        "./x",
+        {
+          "tsconfig.json": { compilerOptions: { rootDirs: ["./src", "./gen"] } },
+          "src/x/package.json": { main: "./m" },
+        },
+      ],
+      ["paths", { "lib/x.ts": path }, "@x", { "tsconfig.json": withPaths({ "@x": ["./lib/x"] }) }],
+      [
+        "paths, *",
+        { "lib/x.ts": path },
+        "@/x",
+        { "tsconfig.json": withPaths({ "@/*": ["./lib/*"] }) },
+      ],
+      [
+        "baseUrl",
+        { "lib/x.ts": path },
+        "x",
+        { "tsconfig.json": { compilerOptions: { baseUrl: "./lib" } } },
+      ],
+      [
+        "rootDirs",
+        { "gen/x.ts": path },
+        "./x",
+        { "tsconfig.json": { compilerOptions: { rootDirs: ["./src", "./gen"] } } },
+      ],
+      [
+        "moduleSuffixes",
+        { "src/x.ios.ts": path },
+        "./x",
+        { "tsconfig.json": { compilerOptions: { moduleSuffixes: [".ios", ""] } } },
+      ],
+      [
+        "imports",
+        { "lib/x.ts": path },
+        "#x",
+        { "package.json": { imports: { "#x": "./lib/x.ts" } } },
+      ],
+      [
+        "imports, a key for many",
+        { "lib/x.ts": path },
+        "#x/y",
+        { "package.json": { imports: { "#x/*": "./lib/x.ts" } } },
+      ],
+      [
+        "imports of a package that paths lead elsewhere",
+        { "lib/x.ts": path, ...linked },
+        "#x",
+        {
+          "package.json": { imports: { "#x": "pkg" } },
+          "tsconfig.json": withPaths({ pkg: ["./lib/x.ts"] }),
+        },
+      ],
+      [
+        "exports of the own package",
+        { "lib/x.ts": path },
+        "me",
+        { "package.json": { name: "me", exports: "./lib/x.ts" } },
+      ],
+      // The resolver cuts names in its own way.
+      ...[
+        ["a/b", "a/b", "./lib/x.ts"],
+        ["@/x", "@/x", "./lib/x.ts"],
+        ["@s", "@s/x", { "./x": "./lib/x.ts" }],
+        ["me", "me/x", { "./x": "./lib/x.ts?y" }],
+        ["me", "me/x", { "./*": "./lib/*.ts#y" }],
+      ].map(([own, specifier, exports]): Case => [
+        `exports of the own package ${String(own)}, ${JSON.stringify(exports)}`,
+        { "lib/x.ts": path },
+        String(specifier),
+        { "package.json": { name: own, exports } },
+      ]),
+      ...["./lib/x?y", "./lib/x#y", "./lib/x.ts#y?z"].map((target): Case => [
+        `imports, ${target}`,
+        { "lib/x.ts": path },
+        "#x",
+        { "package.json": { imports: { "#x": target } } },
+      ]),
+      [
+        "imports, a file of a linked package with a suffix",
+        { "lib/y.ts": path, ...linked },
+        "#x",
+        { ...lib, "package.json": { imports: { "#x": "pkg/y?z" } } },
+      ],
+      [
+        "a linked scope and two slashes",
+        { "lib/y.ts": path, "node_modules/@s": "lib" },
+        "@s//x",
+        { "lib/package.json": { exports: { "./x": "./y.ts" } } },
+      ],
+      [
+        "a package in a scope without a name",
+        { "lib/x/y.ts": path, "node_modules/@": "lib" },
+        "@/x",
+        { "lib/x/package.json": { exports: "./y.ts" } },
+      ],
+      ["node_modules", { node_modules: pipes }, name],
+      ["node_modules of the importer", { "src/node_modules": pipes }, name],
+      ["a scope", { "node_modules/@s": pipes }, `@s/${name}`],
+      ["a package", { "node_modules/pkg": path }, "pkg"],
+      ["package.json of an installed package", { "node_modules/pkg/package.json": path }, "pkg"],
+      ["deep in an installed package", { "node_modules/pkg/lib/x.js": path }, "pkg/lib/x"],
+      [
+        "deep behind links",
+        { "node_modules/.pnpm/pkg/x.js": path, "node_modules/pkg": "node_modules/.pnpm/pkg" },
+        "pkg/x",
+        { "node_modules/.pnpm/pkg/index.js": "" },
+      ],
+      ["package.json of a linked package", { "lib/package.json": path, ...linked }, "pkg", lib],
+      [
+        "exports of a linked package",
+        { "lib/y.ts": path, ...linked },
+        "pkg",
+        { ...lib, "lib/package.json": { exports: "./y.ts" } },
+      ],
+      [
+        "main of a linked package",
+        { "lib/y.ts": path, ...linked },
+        "pkg",
+        { ...lib, "lib/package.json": { main: "./y.ts" } },
+      ],
+      ["a file of a linked package", { "lib/y.ts": path, ...linked }, "pkg/y", lib],
+      [
+        "the source of a package of the workspace",
+        { "lib/src/index.ts": path },
+        "lib",
+        {
+          "package.json": { workspaces: ["lib"] },
+          "lib/package.json": { name: "lib", exports: "./dist/index.js" },
+        },
+      ],
+      ["tsconfig.json", { "tsconfig.json": path }, "@x"],
+      ["extends", { "base.json": path }, "@x", { "tsconfig.json": { extends: "./base" } }],
+      [
+        "extends, a directory",
+        { "base/tsconfig.json": path },
+        "@x",
+        { "tsconfig.json": { extends: "./base" } },
+      ],
+      [
+        "references",
+        { "app.json": path },
+        "@x",
+        { "tsconfig.json": { references: [{ path: "./app.json" }] } },
+      ],
+      [
+        "extends a package",
+        { "node_modules/cfg": path },
+        "@x",
+        { "tsconfig.json": { extends: "cfg" } },
+      ],
+      [
+        "extends a package, node_modules",
+        { "sub/node_modules": pipes },
+        "@x",
+        { "tsconfig.json": { extends: "./sub/b.json" }, "sub/b.json": { extends: name } },
+      ],
+      [
+        "extends a package, a file",
+        { "node_modules/cfg/x.json": path },
+        "@x",
+        { "tsconfig.json": { extends: "cfg/x" } },
+      ],
+      [
+        "extends a package, package.json",
+        { "node_modules/cfg/package.json": path },
+        "@x",
+        { "tsconfig.json": { extends: "cfg" } },
+      ],
+      ...["tsconfig", "main", "exports"].map((field): Case => [
+        `extends a package, ${field}`,
+        { "node_modules/cfg/x.json": path },
+        "@x",
+        {
+          "tsconfig.json": { extends: "cfg" },
+          "node_modules/cfg/package.json": { [field]: "./x.json" },
+        },
+      ]),
+      ...["cfg/x?y", "cfg/x#y"].map((base): Case => [
+        `extends ${base}`,
+        { "node_modules/cfg/x.json": path },
+        "@x",
+        { "tsconfig.json": { extends: base } },
+      ]),
+      ...["tsconfig", "main"].map((field): Case => [
+        `extends a directory of a package, ${field}`,
+        { "node_modules/cfg/sub/x.json": path },
+        "@x",
+        {
+          "tsconfig.json": { extends: "cfg/sub" },
+          "node_modules/cfg/sub/package.json": { [field]: "./x.json" },
+        },
+      ]),
+      [
+        "extends a package, exports of a directory",
+        { "node_modules/cfg/sub/x.json": path },
+        "@x",
+        {
+          "tsconfig.json": { extends: "cfg" },
+          "node_modules/cfg/package.json": { exports: "./sub" },
+          "node_modules/cfg/sub/package.json": { main: "./x.json" },
+        },
+      ],
+      [
+        "extends the own package",
+        { "x.json": path },
+        "@x",
+        {
+          "tsconfig.json": { extends: "a/b" },
+          "package.json": { name: "a/b", exports: "./x.json" },
+        },
+      ],
+      [
+        "extends a package, for package.json of the importer",
+        { "package.json": path },
+        "@x",
+        { "tsconfig.json": { extends: "cfg" } },
+      ],
+    ];
+    for (const [what, links, specifier, files = {}] of cases) {
+      const repo = createJsonRepo(t, files);
+      if (!createLinks(repo, links)) return t.skip("Needs the right to create symbolic links");
+      const resolver = createImportResolver(openRepoRoot(repo));
+      for (const kind of ["static", "require"] as const) {
+        assert.equal(resolver.resolve("src/a.ts", specifier, kind).path, null, what);
+        resolver.resolve("src/a.ts", "./b", kind);
+      }
+      // oxlint-disable-next-line no-await-in-loop -- All cases share the pipe.
+      assert.equal(await pipe.countVisits(), 0, what);
+    }
+
+    // The pipe does notice whoever follows a link to it.
+    const repo = createJsonRepo(t, {});
+    createLinks(repo, { "src/y.ts": path, "src/x.ts": "src/y.ts" });
+    new ResolverFactory({ extensions: [".ts"] }).sync(join(repo, "src"), "./x");
+    assert.notEqual(await pipe.countVisits(), 0);
+  },
+);
+
+test("links inside of the repository are followed, also between packages", (t) => {
+  const repo = createJsonRepo(t, {
+    "tsconfig.json": { extends: "@cfg/ts/base.json" },
+    "node_modules/.pnpm/cfg/base.json": withPaths({ "@lib/*": ["../../../src/shared/*"] }),
+    "node_modules/.pnpm/copy/index.js": "",
+    "lib/package.json": { name: "@scope/lib", exports: { ".": "./main.ts", "./*": "./*.ts" } },
+    "lib/main.ts": "",
+    "lib/deep/x.ts": "",
+    "lib/index.ts": "",
+  });
+  // Like pnpm, and with a link to a link.
+  const isLinked = createLinks(repo, {
+    "node_modules/@cfg/ts": "node_modules/.pnpm/cfg",
+    "node_modules/copy": "node_modules/.pnpm/copy",
+    "src/node_modules/@scope/lib": "lib",
+    "src/shared": "src/node_modules/@scope/lib",
+  });
+  assert.ok(isLinked);
+  const resolver = createImportResolver(openRepoRoot(repo));
+  const resolve = (specifier: string) => resolver.resolve("src/a.ts", specifier, "static");
+  assert.deepEqual(resolve("@scope/lib"), file("lib/main.ts"));
+  assert.deepEqual(resolve("@scope/lib/deep/x"), file("lib/deep/x.ts"));
+  assert.deepEqual(resolve("@scope/lib/missing"), EXTERNAL);
+  assert.deepEqual(resolve("./shared/deep/x.js"), file("lib/deep/x.ts"));
+  assert.deepEqual(resolve("./shared"), file("lib/index.ts"));
+  assert.deepEqual(resolve("@lib/deep/x"), file("lib/deep/x.ts"));
+  assert.deepEqual(resolve("copy"), EXTERNAL);
+  assert.deepEqual(resolver.brokenConfigs(), []);
+});
+
+test("a link that leads outside does not cost the imports next to it", (t) => {
+  const repo = createJsonRepo(t, {
+    "../outside/secret.ts": "",
+    "package.json": { imports: { "#pkg": "pkg", "#missing": "missing" } },
+    "node_modules/pkg/index.js": "",
+    "src/linked.d.ts": "",
+  });
+  createLinks(repo, { "src/linked": "../../outside/", "node_modules/other": "../../outside/" });
+  const resolve = resolverFor(repo, "src/a.ts");
+  assert.deepEqual(resolve("./linked/secret"), UNRESOLVED);
+  assert.deepEqual(resolve("other/secret"), EXTERNAL);
+  assert.deepEqual(resolve("./b"), file("src/b.ts"));
+  assert.deepEqual(resolve("pkg"), EXTERNAL);
+  assert.deepEqual(resolve("#pkg"), EXTERNAL);
+  assert.deepEqual(resolve("#missing"), UNRESOLVED);
+});
+
+test("an import of the root does not look for a file next to it", (t) => {
+  const found = watchResolver(t);
+  const repo = createJsonRepo(t, { "../repo.ts": "" });
+  const targets = ["./", "./.", "./#x", "./?x"];
+  const imports = Object.fromEntries(targets.map((target, index) => [`#${index}`, target]));
+  const exports = Object.fromEntries(targets.map((target, index) => [`./${index}`, target]));
+  writeRepoFile(repo, "package.json", JSON.stringify({ name: "me", imports, exports }));
+  for (const specifier of [
+    "..",
+    "../",
+    "../../repo",
+    "..#x",
+    "../#x",
+    "..?x",
+    ...Object.keys(imports),
+  ]) {
+    assert.deepEqual(resolverFor(repo, "src/a.ts")(specifier), UNRESOLVED, specifier);
+  }
+  for (const [index] of targets.entries()) {
+    assert.deepEqual(resolverFor(repo, "src/a.ts")(`me/${index}`), EXTERNAL);
+  }
+  writeRepoFile(repo, "package.json", '{ "name": "me", "workspaces": [], "main": "./." }');
+  assert.deepEqual(resolverFor(repo, "src/a.ts")("me"), EXTERNAL);
+  const { path: root } = openRepoRoot(repo);
+  assert.deepEqual(
+    found.filter((path) => relativeInside(root, path) === undefined),
+    [],
+  );
+  writeRepoFile(repo, "index.ts", "");
+  assert.deepEqual(resolverFor(repo, "src/a.ts")(".."), file("index.ts"));
+});
+
+test("what is only unusual does not cost an import", (t) => {
+  const paths = { "@/*": ["./src/*"], "@issue/*": ["./src/Issue #1/*"] };
+  const repo = createJsonRepo(t, {
+    "tsconfig.json": {
+      extends: "@cfg/ts/base.json",
+      compilerOptions: { paths, rootDirs: [".", "./bazel-bin"], moduleSuffixes: [".web", ""] },
+    },
+    "node_modules/@cfg/ts/base.json": {},
+    "package.json": `{
+      "name": "me",
+      "exports": { "deno": "https://a:80/x.ts", "npm": "other", "default": "./src/b.ts" },
+      "dependencies": ${twice("x", "1", "2")}
+    }`,
+    "src/Issue #1/c.ts": "",
+    "src/only.web.ts": "",
+  });
+  // All of them lead outside.
+  const isLinked = createLinks(repo, {
+    "bazel-bin": "../missing/",
+    "src/b-ext": "../../missing/",
+    packages: "../missing/",
+    "src/index-of.ts": "../../missing.ts",
+  });
+  if (!isLinked) return t.skip("Needs the right to create symbolic links");
+  const resolver = createImportResolver(openRepoRoot(repo));
+  const resolve = (specifier: string) => resolver.resolve("src/a.ts", specifier, "static");
+  for (const specifier of ["./b", "@/b", "me"]) {
+    assert.deepEqual(resolve(specifier), file("src/b.ts"), specifier);
+  }
+  assert.deepEqual(resolve("@issue/c"), file("src/Issue #1/c.ts"));
+  assert.deepEqual(resolve("@/only"), file("src/only.web.ts"));
+  assert.deepEqual(resolver.brokenConfigs(), []);
+});
+
+test("a broken package.json above does not cost a project its aliases", (t) => {
+  const repo = createJsonRepo(t, {
+    "package.json": "{ broken",
+    "p/package.json": {},
+    "p/tsconfig.json": { extends: "cfg/base.json", ...withPaths({ "@b": ["./b.ts"] }) },
+    "p/b.ts": "",
+    "node_modules/cfg/base.json": {},
+  });
+  assert.deepEqual(resolverFor(repo, "p/a.ts")("@b"), file("p/b.ts"));
+});
+
+test(
   "names that Windows changes or keeps for devices",
   { skip: !onWindows && "Windows only" },
   (t) => {
@@ -743,8 +1166,15 @@ test(
       "./sub/nul",
       "./COM1",
       "./CONIN$",
+      "pkg/CON.json",
+      "pkg/nul",
+      "pkg/b.json.",
     ]) {
-      const repo = createJsonRepo(t, { "tsconfig.json": { extends: base }, "b.json": {} });
+      const repo = createJsonRepo(t, {
+        "tsconfig.json": { extends: base },
+        "b.json": {},
+        "node_modules/pkg/b.json": {},
+      });
       const resolver = createImportResolver(openRepoRoot(repo));
       assert.deepEqual(resolver.resolve("src/a.ts", "./b", "static"), file("src/b.ts"), base);
       assert.deepEqual(resolver.brokenConfigs(), ["tsconfig.json"], base);
@@ -756,6 +1186,7 @@ test(
       "./null.json",
       "./com10",
       "./a.con.json",
+      "pkg/console.json",
     ]) {
       const repo = createJsonRepo(t, {
         "tsconfig.json": { extends: base, ...withPaths({ "@b": ["./src/b.ts"] }) },
@@ -816,6 +1247,69 @@ test("a hostile tsconfig.json or package.json neither ends the scan nor holds it
   }
   const long = `#${"x".repeat(100_000)}`;
   assert.deepEqual(resolver.resolve("src/long/a.ts", long, "static"), UNRESOLVED);
+});
+
+test("a tsconfig.json that comes back to itself through a link is broken", (t) => {
+  const cases: [name: string, link: string, files: Record<string, Json | string>][] = [
+    ["extends", "loop", { "tsconfig.json": { extends: "./loop/tsconfig.json" } }],
+    ["references", "loop", { "tsconfig.json": { references: [{ path: "./loop" }] } }],
+    [
+      "main of a package",
+      "node_modules/cfg/loop",
+      {
+        "tsconfig.json": { extends: "cfg" },
+        "node_modules/cfg/package.json": { main: "./loop" },
+      },
+    ],
+  ];
+  for (const [name, link, files] of cases) {
+    const repo = createJsonRepo(t, files);
+    assert.ok(createLinks(repo, { [link]: link === "loop" ? "." : "node_modules/cfg" }));
+    const resolver = createImportResolver(openRepoRoot(repo));
+    assert.deepEqual(resolver.resolve("src/a.ts", "./b", "static"), file("src/b.ts"), name);
+    assert.deepEqual(resolver.brokenConfigs(), ["tsconfig.json"], name);
+  }
+});
+
+test("a long chain of links does not hold up the scan", (t) => {
+  const repo = createJsonRepo(t, {});
+  const links = Array.from({ length: 1000 }, (_, index) => [`src/l${index}`, `src/l${index + 1}`]);
+  if (!createLinks(repo, Object.fromEntries(links.toReversed()))) {
+    return t.skip("Needs the right to create symbolic links");
+  }
+  const resolve = resolverFor(repo, "src/a.ts");
+  const startedAt = performance.now();
+  assert.deepEqual(resolve("./b"), file("src/b.ts"));
+  assert.deepEqual(resolve("./l0"), UNRESOLVED);
+  assert.ok(performance.now() - startedAt < 2000);
+});
+
+test("many names for the same place do not hold up the scan", (t) => {
+  const many = Array.from({ length: 50_000 }, (_, index) => `./x${index}/*`);
+  const keys = Object.fromEntries(many.map((_, index) => [`./k${index}`, "./src/b.ts"]));
+  const repo = createJsonRepo(t, {
+    "tsconfig.json": {
+      compilerOptions: { rootDirs: Array(5000).fill("."), paths: { "@many/*": many } },
+    },
+    "package.json": { name: "me", exports: { "./*": many }, imports: { "#*": many } },
+    "src/loop/b.ts": "",
+    "lib/package.json": { name: "lib", exports: keys },
+    "lib/a.ts": "",
+  });
+  const links = Array.from({ length: 200 }, (_, index) => [`src/loop/l${index}`, "src/loop"]);
+  assert.ok(createLinks(repo, Object.fromEntries(links)));
+  const resolver = createImportResolver(openRepoRoot(repo));
+  const startedAt = performance.now();
+  for (let index = 0; index < 100; index++) {
+    const specifier = `./loop/l${index}/l${index + 1}/b`;
+    assert.deepEqual(resolver.resolve("src/a.ts", specifier, "static"), file("src/loop/b.ts"));
+    assert.deepEqual(resolver.resolve("src/a.ts", `@many/${index}`, "static"), UNRESOLVED);
+    assert.deepEqual(resolver.resolve("src/a.ts", `#${index}`, "static"), UNRESOLVED);
+    assert.deepEqual(resolver.resolve("src/a.ts", `me/${index}`, "static"), EXTERNAL);
+    assert.deepEqual(resolver.resolve("lib/a.ts", `lib/k${index}`, "static"), EXTERNAL);
+  }
+  // It takes about a second. Without limits it would be minutes.
+  assert.ok(performance.now() - startedAt < 20_000);
 });
 
 test("workspace packages resolve to their sources, with the right condition", (t) => {

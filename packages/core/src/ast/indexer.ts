@@ -14,7 +14,7 @@ import { createImportResolver, type ImportResolver, type ResolvedImport } from "
  * an `oxc-parser` upgrade that changes the tree. The next scan then parses every file again; chunks
  * that come out the same keep their embeddings.
  */
-export const INDEXER_VERSION = "4";
+export const INDEXER_VERSION = "5";
 
 const UNKNOWN_TARGET: ResolvedImport = { resolution: "unresolved", path: null };
 const PATHS_NOT_APPLIED = "Could not be loaded; its path aliases are not applied";

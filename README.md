@@ -236,7 +236,7 @@ address the server refuses its requests, as it does those of other websites. The
 | `packages/core/src/db/limits.ts`          | `assertLimit()`: checks a limit before SQLite gets it                                     |
 | `packages/core/src/db/transaction.ts`     | `withTransaction()`, `withSnapshot()`, and batches of small units of work                 |
 | `packages/core/src/db/vector.ts`          | Loads `sqlite-vec`; creates, resets and cleans up `chunks_vec`                            |
-| `packages/core/src/fs/paths.ts`           | `openRepoRoot()`, `resolveInRepo()`: confinement of every path input                      |
+| `packages/core/src/fs/paths.ts`           | `openRepoRoot()`, `resolveInRepo()`, `followLinks()`: confinement of every path input     |
 | `packages/core/src/fs/policy.ts`          | What is never indexed: names, binary, minified, private keys, size; languages             |
 | `packages/core/src/fs/walk.ts`            | Directory walk with nested `.gitignore` support                                           |
 | `packages/core/src/fs/scan.ts`            | `scanRepo()`: finds what changed and hands it to the indexer; `recordUnparsable()`        |
@@ -251,6 +251,7 @@ address the server refuses its requests, as it does those of other websites. The
 | `packages/core/src/ast/modules.ts`        | Imports and exports in every syntactic form                                               |
 | `packages/core/src/ast/lines.ts`          | Converts offsets into lines and columns                                                   |
 | `packages/core/src/ast/resolve.ts`        | Import specifier → repository path, confined to the root                                  |
+| `packages/core/src/ast/lookups.ts`        | Whether `oxc-resolver` may look for a path without following a link to the outside        |
 | `packages/core/src/ast/workspace.ts`      | Finds the packages of a monorepo and decides which imports mean them                      |
 | `packages/core/src/ast/package-entry.ts`  | `exports` and `main` of a `package.json` → the source behind an import                    |
 | `packages/core/src/graph/dependencies.ts` | Dependencies, dependents, graph, impact radius                                            |
@@ -331,7 +332,8 @@ declares the packages of a monorepo is reported too if it cannot be understood.
   (`*.pem`, `*.key`, `id_rsa*`, …), credential files (`.npmrc`, `.netrc`, …), `node_modules`, `dist`,
   `.git`, `.repo-intel`. No setting turns this off, and `resolveInRepo()` rejects these paths too.
 - **Matched by a `.gitignore`** inside the repository.
-- **Symlinks and junctions.** They are never followed.
+- **Symlinks and junctions.** The scan never follows them. An import or a path input may go through one that stays in the
+  repository. One that leads outside is refused before anything touches its target.
 - **Declaration files:** `*.d.ts`, `*.d.mts`, `*.d.cts`.
 - **By content:** binary files, files with an average line longer than 300 characters, files with an
   embedded private key (plain or encrypted PEM, or PGP), files over 2 MiB.
@@ -420,12 +422,12 @@ lines exist. It returns the normalized range, or a code and a reason.
 ### Path inputs
 
 `resolveInRepo()` is the only way to turn a path from outside into a file system path. It accepts `/`
-and `\`, relative or absolute, and throws a `PathError`:
+and `\`, relative or absolute. It follows links itself and never looks at a target outside. It throws a `PathError`:
 
-| Code           | Meaning                                                                          |
-| -------------- | -------------------------------------------------------------------------------- |
-| `INVALID`      | Empty, the root itself, a NUL character, an NTFS stream or a drive-relative path |
-| `OUTSIDE_ROOT` | Leaves the repository, directly or through a link                                |
-| `DENIED`       | Denied by name, directly or through a link                                       |
-| `NOT_FOUND`    | Inside the repository but does not exist                                         |
-| `NOT_INDEXED`  | Thrown by the graph functions: the index does not know this path                 |
+| Code           | Meaning                                                                             |
+| -------------- | ----------------------------------------------------------------------------------- |
+| `INVALID`      | Empty, the root itself, a NUL character, an NTFS stream or a drive-relative path    |
+| `OUTSIDE_ROOT` | Leaves the repository, directly or through a link, whether or not the target exists |
+| `DENIED`       | Denied by name, directly or through a link                                          |
+| `NOT_FOUND`    | Inside the repository but does not exist                                            |
+| `NOT_INDEXED`  | Thrown by the graph functions: the index does not know this path                    |

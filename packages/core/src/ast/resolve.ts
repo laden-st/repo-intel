@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, join, posix, relative, resolve } from "node:path";
 
@@ -9,8 +9,15 @@ import {
 } from "oxc-resolver";
 
 import type { ImportKind, ImportResolution } from "../contracts.ts";
-import { PathError, relativeInside, resolveInRepo, type RepoRoot } from "../fs/paths.ts";
+import {
+  PathError,
+  relativeInside,
+  resolveInRepo,
+  type LinkCache,
+  type RepoRoot,
+} from "../fs/paths.ts";
 import { isDeniedPath, MAX_CONFIG_BYTES } from "../fs/policy.ts";
+import { createLookups, hasDrive } from "./lookups.ts";
 import {
   fillPattern,
   isJsonObject,
@@ -78,23 +85,25 @@ const NATIVE_PATH =
 const RELATIVE_REQUEST = /^\.{1,2}(?:\/|$)/;
 /** `https://…`, `npm:…`, `virtual:…`. A single letter would be a Windows drive. */
 const URL_SPECIFIER = /^[a-z][a-z\d+.-]+:/i;
-/** The name of a package, which can have a scope, and the path in it. */
-const PACKAGE_SPECIFIER = /^((?:@[^/]+\/)?[^/]+)(?:\/(.*))?$/s;
-/** In the middle of a path as well: for `x/C:/y`, the resolver goes to the drive. */
-const DRIVE_SEGMENT = /(?:^|[\\/])[A-Za-z]:/;
-/**
- * Names that the resolver opens as something else, but Node.js does not: Windows drops dots and spaces at
- * the end, and `CON.json` is the console.
- */
-const WINDOWS_ALIAS =
-  /[. ](?:\/|$)|(?:^|\/)(?:con|prn|aux|nul|com[\d¹²³]|lpt[\d¹²³]|conin\$|conout\$)[. ]*(?:[.:/]|$)/i;
+/** The name of a package and the path in it, cut as the resolver does it: `@/x` and `@s/` are names too. */
+const PACKAGE_SPECIFIER = /^(@[^/]*\/[^/]*|[^/]*)(?:\/(.*))?$/s;
 const PARENT_SEGMENT = /(?:^|[\\/])\.\.(?:[\\/?#]|$)/;
 const PACKAGE_MANIFEST = /[\\/]package\.[^\\/]+$/;
+/** What the resolver reads in a `package.json`. */
+const MANIFEST_FIELDS = new Set(["name", "exports", "imports", "main", "tsconfig"]);
+/** Anything else would need another check. `~` could make the short name of another file. */
+const MODULE_SUFFIX = /^(?:\.[^\\/~]*)?$/;
+/** Of one import. Each is looked at on the disk. */
+const MAX_TARGETS = 100;
+/** In `imports` or `exports`. They are searched for every import. */
+const MAX_KEYS = 10_000;
+/** Paths that one `tsconfig.json` can lead to. A project in `references` stands for four. */
+const MAX_CONFIG_PATHS = 10_000;
 
 /** Strings are matched to skip them. What is not closed goes on to the end, so nothing is read twice. */
 const JSON_COMMENT = /("(?:[^"\\]+|\\[^])*"?)|\/\/[^\n]*|\/\*[^]*?(?:\*\/|$)/g;
 const TRAILING_COMMA = /("(?:[^"\\]+|\\[^])*"?)|,(?=\s*[\]}])/g;
-const JSON_KEY = /"(?:[^"\\]+|\\[^])*"(\s*:)?/g;
+const JSON_TOKEN = /("(?:[^"\\]+|\\[^])*")(\s*:)?|[{}[\]]/g;
 
 export type ResolvedImport =
   | { resolution: "resolved"; path: string }
@@ -104,8 +113,17 @@ export type ResolvedImport =
 interface Scope {
   config: string | undefined;
   condition: ConditionName;
-  /** Only at `paths` of the `tsconfig.json`: not in `node_modules`, and in no `package.json`. */
-  onlyAliases: boolean;
+  /** Whether `imports` and `exports` of the closest `package.json` count. */
+  usesManifest: boolean;
+  /** The only `node_modules` to look in, as an absolute path. By default there is none. */
+  modules?: string;
+}
+
+/** The closest `package.json` of a file. */
+interface OwnPackage {
+  /** Absolute. */
+  directory: string;
+  manifest: JsonObject;
 }
 
 export interface ImportResolver {
@@ -121,7 +139,8 @@ export interface ImportResolver {
 /**
  * Resolves imports the way TypeScript and bundlers do, but never reports a path that
  * `resolveInRepo()` rejects. The resolver opens whatever a `tsconfig.json` or a `package.json` names, on
- * a network share as well, so what could lead it out of the root is checked first. See ADR 11.
+ * a network share as well, and follows every link. So what could lead it out of the root is checked first,
+ * and it is not left to search `node_modules` by itself. See ADR 11.
  *
  * It caches the file system: create a new one for every scan. It looks for the packages of a workspace at
  * once, and calls `heartbeat` for each directory.
@@ -137,20 +156,23 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
   const confined = new Map<string, string | undefined>();
   const baseFactories = BASE_CONFIG_OPTIONS.map((options) => new ResolverFactory(options));
   const jsonFiles = new Map<string, JsonObject | null | undefined>();
-  const internalNames = new Map<string, JsonObject | null>();
+  const manifests = new Map<string, JsonObject | null | undefined>();
+  const links: LinkCache = new Map();
+  const { isSafe, follow } = createLookups(root, links);
   let latest: { key: string; options: TsconfigCompilerOptions | undefined } | undefined;
 
   /** With `findsManifest`, a directory leads to its `package.json`, if it has one. */
   function factoryFor(scope: Scope, findsManifest: boolean): ResolverFactory {
-    const { config, condition, onlyAliases } = scope;
-    const key = `${condition}:${onlyAliases}:${findsManifest}:${config ?? ""}`;
+    const { config, condition, usesManifest, modules } = scope;
+    const key = JSON.stringify([condition, usesManifest, findsManifest, modules, config]);
     let factory = factories.get(key);
     if (!factory) {
       const options: NapiResolveOptions = {
         ...RESOLVE_OPTIONS,
         conditionNames: ["node", condition],
         ...(findsManifest && { mainFiles: ["package", "index"] }),
-        ...(onlyAliases && { modules: [], exportsFields: [], importsFields: [] }),
+        modules: modules === undefined ? [] : [modules],
+        ...(!usesManifest && { exportsFields: [], importsFields: [] }),
         ...(config !== undefined && {
           tsconfig: { configFile: join(root.path, config), references: "auto" },
         }),
@@ -184,7 +206,7 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
   function inspectConfig(config: string): "usable" | "missing" | "broken" {
     const file = join(root.path, config);
     try {
-      resolveInRepo(root, file);
+      resolveInRepo(root, file, links);
     } catch (error) {
       if (!(error instanceof PathError)) throw error;
       // It can also be a link that leads outside.
@@ -195,14 +217,13 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     try {
       const options = findOptions(config, file);
       // It is not used then, for this import and maybe for others.
-      if (!options || !staysInside(options, request)) return "usable";
+      if (!options || !isSafe(file) || !staysInside(options, file, request)) return "usable";
     } catch {
       return "broken";
     }
     // With a file that cannot be parsed, the resolver fails on every import.
-    const scope: Scope = { config, condition: "import", onlyAliases: false };
-    const { path } = factoryFor(scope, true).resolveFileSync(file, request);
-    return path === undefined ? "broken" : "usable";
+    const scope: Scope = { config, condition: "import", usesManifest: true };
+    return ask(factoryFor(scope, true), file, request) === undefined ? "broken" : "usable";
   }
 
   /**
@@ -213,11 +234,13 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     // It grows on the way.
     const files = new Set([config]);
     for (const file of files) {
+      if (files.size > MAX_CONFIG_PATHS) return false;
       const content = readJson(file);
       if (content === undefined) continue;
       if (content === null) return false;
       // Paths may be taken from the link or from its target.
-      files.add(realpathSync.native(file));
+      const found = follow(file);
+      if (typeof found !== "string") files.add(found.absolutePath);
       const paths = [content["references"] ?? []]
         .flat()
         .map((reference) => (isJsonObject(reference) ? reference["path"] : null));
@@ -226,13 +249,11 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
         const isPath =
           typeof base !== "string" || base.startsWith(".") || PATH_SPECIFIER.test(base);
         if (isPath) paths.push(base);
-        // `#x` would lead through `imports` of a `package.json`, which nothing real needs here.
-        else if (/^#|\0/.test(base) || PARENT_SEGMENT.test(base) || DRIVE_SEGMENT.test(base)) {
-          return false;
-        } else for (const path of findBaseConfigs(dirname(file), base)) files.add(path);
+        else if (!isSafeBase(dirname(file), base)) return false;
+        else for (const path of findBaseConfigs(dirname(file), base)) files.add(path);
       }
       for (const path of paths) {
-        if (typeof path !== "string") return false;
+        if (typeof path !== "string" || !path.isWellFormed()) return false;
         const isForeign = PATH_SPECIFIER.test(path) && !NATIVE_PATH.test(path);
         // `.\x` is a harmless name on other systems, and in use where only Windows is.
         if (isForeign && !path.startsWith(".")) return false;
@@ -243,6 +264,54 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
       }
     }
     return true;
+  }
+
+  /**
+   * Whether the resolver may look for a package in `extends`. When it loads a `tsconfig.json`, it cannot be
+   * kept from any `node_modules` on the way up, so all of them up to the root are checked.
+   */
+  function isSafeBase(directory: string, base: string): boolean {
+    // `#x` would lead through `imports` of a `package.json`, which nothing real needs here.
+    // Of `x?y` and `x#y` it would open `x`.
+    if (/[?#\0]/.test(base) || !base.isWellFormed()) return false;
+    if (PARENT_SEGMENT.test(base) || hasDrive(base)) return false;
+    if (!isSafe(join(directory, "package.json"))) return false;
+    // The package can be the one that the file is in.
+    const own = findOwnPackage(directory);
+    if (own === null || (own && !isSafeSelf(own, base, isSafeConfig))) return false;
+    for (let parent = directory; ; parent = dirname(parent)) {
+      const modules = join(parent, "node_modules");
+      if (!isSafeConfig(join(modules, base)) || !isSafePackage(modules, base, isSafeConfig)) {
+        return false;
+      }
+      if (relativeInside(root.path, parent) === "") return true;
+    }
+  }
+
+  /** Like `isSafe()`, also for a directory whose `package.json` names the file, as it can in `extends`. */
+  function isSafeConfig(path: string): boolean {
+    // It grows on the way.
+    const paths = new Set([path]);
+    for (const each of paths) {
+      // For the root itself, the resolver also looks for `<root>.json` next to it.
+      if (relativeInside(root.path, each) === "" || !isSafe(each)) return false;
+      const manifest = readManifest(each);
+      if (manifest === null) return false;
+      for (const field of [manifest?.["tsconfig"], manifest?.["main"]]) {
+        if (typeof field === "string") paths.add(resolve(join(each, field)));
+      }
+    }
+    return true;
+  }
+
+  /** Whether the resolver may follow `exports` of a package in this `node_modules`. */
+  function isSafePackage(modules: string, request: string, isSafeTarget = isSafe): boolean {
+    const [, name = "", file] = PACKAGE_SPECIFIER.exec(request) ?? [];
+    const directory = join(modules, name);
+    const manifest = readManifest(directory);
+    if (!manifest) return manifest === undefined;
+    const subpath = file === undefined ? "." : `./${file}`;
+    return isSafeExport({ directory, manifest }, subpath, isSafeTarget);
   }
 
   /** Every file that a package in `extends` can mean. */
@@ -262,24 +331,36 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
   }
 
   function readInside(file: string): string | null | undefined {
-    if (!isInside(file)) return null;
+    const found = follow(file);
+    if (found === "outside") return null;
+    if (found === "missing" || found.isDirectory) return undefined;
     try {
-      if (!isInside(realpathSync.native(file))) return null;
-      const stats = statSync(file);
-      if (stats.isDirectory()) return undefined;
+      const stats = lstatSync(found.absolutePath);
       if (!stats.isFile() || stats.size > MAX_CONFIG_BYTES) return null;
-      return readFileSync(file, "utf8").replace(/^\uFEFF/, "");
-    } catch (error) {
-      const { code } = error as NodeJS.ErrnoException;
-      return code === "ENOENT" || code === "ENOTDIR" ? undefined : null;
+      return readFileSync(found.absolutePath, "utf8").replace(/^\uFEFF/, "");
+    } catch {
+      return null;
     }
   }
 
-  /** Decided without touching the disk: `//server/share/x` would open a network connection. */
-  function isInside(absolutePath: string): boolean {
-    const path = relativeInside(root.path, absolutePath);
-    if (path === undefined) return false;
-    return process.platform !== "win32" || !(hasDrive(path) || WINDOWS_ALIAS.test(path));
+  /** The `package.json` of a directory. Undefined if there is none, null if it cannot be relied on. */
+  function readManifest(directory: string): JsonObject | null | undefined {
+    let manifest = manifests.get(directory);
+    if (manifest === undefined && !manifests.has(directory)) {
+      manifest = parseManifest(readInside(join(directory, "package.json")));
+      manifests.set(directory, manifest);
+    }
+    return manifest;
+  }
+
+  /** Undefined if there is none up to the root, null if it cannot be relied on. */
+  function findOwnPackage(directory: string): OwnPackage | null | undefined {
+    const manifest = readManifest(directory);
+    if (manifest) return { directory, manifest };
+    if (manifest === null) return null;
+    return relativeInside(root.path, directory) === ""
+      ? undefined
+      : findOwnPackage(dirname(directory));
   }
 
   /** The options of the `tsconfig.json` that applies to a file, with all that it inherits. */
@@ -288,70 +369,101 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     const isShared = readJson(join(root.path, config))?.["references"] === undefined;
     const key = isShared ? config : file;
     if (latest?.key !== key) {
-      const factory = factoryFor({ config, condition: "import", onlyAliases: false }, true);
+      const factory = factoryFor({ config, condition: "import", usesManifest: true }, true);
       latest = { key, options: factory.findTsconfigSync(file)?.tsconfig.compilerOptions };
     }
     return latest.options;
   }
 
   /** Whether these options keep the resolver in the repository when it looks for this import. */
-  function staysInside(options: TsconfigCompilerOptions, request: string): boolean {
+  function staysInside(options: TsconfigCompilerOptions, file: string, request: string): boolean {
     const { baseUrl, paths = {}, rootDirs = [], moduleSuffixes = [] } = options;
     // `/../../x` would be added to the name of a file.
-    if (moduleSuffixes.some((suffix) => /[\\/]/.test(suffix))) return false;
-    if (!rootDirs.every(isInside)) return false;
-    if (RELATIVE_REQUEST.test(request)) return true;
-    if (baseUrl !== undefined && !isInside(join(baseUrl, request))) return false;
-    return selectAliases(paths, request).every(({ targets, star }) =>
+    if (!moduleSuffixes.every((suffix) => MODULE_SUFFIX.test(suffix))) return false;
+    if (moduleSuffixes.length > MAX_TARGETS) return false;
+    // The binding sets a key `__proto__` in a way that hides it from us.
+    if (Object.getPrototypeOf(paths) !== Object.prototype) return false;
+    if (RELATIVE_REQUEST.test(request)) {
+      // What is in one of `rootDirs` is looked for in all of them, but for no other kind of import.
+      const target = resolve(dirname(file), request);
+      const directories = [...new Set(rootDirs)];
+      return (
+        directories.length <= MAX_TARGETS &&
+        directories
+          .map((from) => relativeInside(from, target))
+          .filter((path) => path !== undefined)
+          .every((path) => directories.every((to) => isSafe(join(to, path))))
+      );
+    }
+    if (baseUrl !== undefined && !isSafe(join(baseUrl, request))) return false;
+    const targets = selectAliases(paths, request);
+    return (
+      targets.length <= MAX_TARGETS &&
       targets.every(
-        (target) => target.split("*").length <= 2 && isInside(target.replace("*", () => star)),
-      ),
+        ({ target, star }) =>
+          target.split("*").length <= 2 && isSafe(target.replace("*", () => star)),
+      )
     );
   }
 
-  /**
-   * Whether the resolver may look for this `#name`: the closest `package.json` is not above the root, and
-   * what its `imports` have for the name leads nowhere outside.
-   */
-  function hasSafeTarget(directory: string, name: string): boolean {
-    const imports = findImports(directory);
-    if (!imports) return false;
-    return Object.entries(imports).every(([key, value]) => {
-      // A key with a slash at the end stands for everything below it.
-      const star = matchAlias(/^[^*]*\/$/.test(key) ? `${key}*` : key, name);
-      if (star === undefined) return true;
-      return walk(value).strings.every((target) => {
-        const path = fillPattern(target.includes("*") ? target : `${target}*`, star);
-        return path !== "" && !/^[\\/]/.test(path) && !PARENT_SEGMENT.test(path) && !hasDrive(path);
-      });
-    });
+  /** What `imports` has for this `#name`. Null if the resolver may not look for it. */
+  function findInternal({ directory, manifest }: OwnPackage, name: string): string[] | null {
+    const { imports = {} } = manifest;
+    const targets = isJsonObject(imports) ? listTargets(imports, name) : null;
+    const isEverySafe = targets?.every(
+      (target) =>
+        isPackageName(target) ||
+        (isSafe(resolve(directory, target)) && !leadsToRoot(directory, target)),
+    );
+    return targets && isEverySafe ? targets : null;
   }
 
-  /** `imports` of the closest `package.json`; null if that is above the root or cannot be relied on. */
-  function findImports(directory: string): JsonObject | null {
-    let imports = internalNames.get(directory);
-    if (imports === undefined) {
-      const text = readInside(join(root.path, directory, "package.json"));
-      if (text === undefined) {
-        imports = directory === "." ? null : findImports(posix.dirname(directory));
-      } else {
-        const manifest = parseJson(text);
-        // The resolver takes the first of two equal keys, `JSON.parse()` the last.
-        const isClear = text !== null && manifest && countKeys(text) === walk(manifest).keys;
-        const own = isClear ? (manifest["imports"] ?? {}) : null;
-        imports = isJsonObject(own) ? own : null;
-      }
-      internalNames.set(directory, imports);
-    }
-    return imports;
+  /** Whether the resolver may follow `exports` to this part of a package. */
+  function isSafeExport(
+    { directory, manifest }: OwnPackage,
+    subpath: string,
+    isSafeTarget = isSafe,
+  ): boolean {
+    const { exports } = manifest;
+    if (exports === undefined || exports === null) return true;
+    const map = toSubpathMap(exports);
+    const targets = map && listTargets(map, subpath);
+    // The resolver refuses a URL and the name of a package here. That is only allowed in `imports`.
+    return !!targets?.every(
+      (target) =>
+        isPackageName(target) ||
+        (isSafeTarget(resolve(directory, target)) && !leadsToRoot(directory, target)),
+    );
+  }
+
+  /** The same for an import of a package by one of its own files. Its name can have any form. */
+  function isSafeSelf(own: OwnPackage, request: string, isSafeTarget = isSafe): boolean {
+    const { name } = own.manifest;
+    if (typeof name !== "string" || !request.startsWith(name)) return true;
+    const rest = request.slice(name.length);
+    return !/^(?:\/|$)/.test(rest) || isSafeExport(own, `.${rest}`, isSafeTarget);
+  }
+
+  /** Whether a path means the root. The resolver also looks for `<root>.ts` then, next to the root. */
+  function leadsToRoot(directory: string, path: string): boolean {
+    return [path, cutAt(path, "?"), cutAt(path, "#")].some(
+      (each) => relativeInside(root.path, resolve(directory, each)) === "",
+    );
+  }
+
+  function ask(factory: ResolverFactory, file: string, request: string): string | undefined {
+    const isPath = PATH_SPECIFIER.test(cutAt(request, "#"));
+    const isRoot = isPath && leadsToRoot(dirname(file), request);
+    // With a slash at the end, it only looks for a directory.
+    return factory.resolveFileSync(file, isRoot ? `${cutAt(request, "#")}/` : request).path;
   }
 
   /** What the resolver finds, and for a directory what `main` names, unless that is outside. */
   function find(file: string, request: string, scope: Scope): string | undefined {
-    const found = factoryFor(scope, true).resolveFileSync(file, request).path;
+    const found = ask(factoryFor(scope, true), file, request);
     if (found === undefined || !PACKAGE_MANIFEST.test(found)) return found;
     const factory = factoryFor(scope, false);
-    const index = factory.resolveFileSync(file, request).path;
+    const index = ask(factory, file, request);
     // The import names this very file.
     if (index === found) return found;
     const directory = dirname(found);
@@ -359,9 +471,45 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     if (typeof main !== "string" || /[?#]/.test(main)) return index;
     // It is relative even with a slash in front.
     const target = resolve(join(directory, main));
-    if (!isInside(target)) return index;
     // From the importing file: with `references`, its options are the ones that have been checked.
-    return factory.resolveFileSync(file, `./${relative(dirname(file), target)}`).path ?? index;
+    const own = `./${relative(dirname(file), target)}`;
+    const options = scope.config === undefined ? undefined : findOptions(scope.config, file);
+    if (!isSafe(target) || (options && !staysInside(options, file, own))) return index;
+    return ask(factory, file, own) ?? index;
+  }
+
+  /**
+   * What a package in `node_modules` leads to, for an import that is no alias and means no package that
+   * the file is in. The resolver only gets the directory where the package is, and only if that is a link
+   * to a directory of this repository.
+   */
+  function findInstalled(
+    file: string,
+    request: string,
+    scope: Scope,
+  ): { isCopy: boolean; path?: string | undefined } | undefined {
+    const [, name] = PACKAGE_SPECIFIER.exec(request) ?? [];
+    if (!name || PARENT_SEGMENT.test(request) || hasDrive(request)) return undefined;
+    let directory = file;
+    do {
+      directory = dirname(directory);
+      const modules = join(directory, "node_modules");
+      if (follow(modules) === "missing") continue;
+      const found = follow(join(modules, name));
+      if (found === "outside") return undefined;
+      if (found === "missing" || !found.isDirectory) continue;
+      if (isInstalled(found.absolutePath)) return { isCopy: true };
+      const isAllowed = [request, cutAt(request, "#")].every(
+        (each) => isSafe(join(modules, each)) && isSafePackage(modules, each),
+      );
+      const local: Scope = { ...scope, usesManifest: true, modules };
+      return { isCopy: false, path: isAllowed ? find(file, request, local) : undefined };
+    } while (relativeInside(root.path, directory) !== "");
+    return undefined;
+  }
+
+  function isInstalled(absolutePath: string): boolean {
+    return !!relativeInside(root.path, absolutePath)?.split("/").includes("node_modules");
   }
 
   /** The repository path of a file, or undefined if it may not be reported. */
@@ -369,7 +517,7 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     if (confined.has(absolutePath)) return confined.get(absolutePath);
     let path: string | undefined;
     try {
-      ({ path } = resolveInRepo(root, absolutePath));
+      ({ path } = resolveInRepo(root, absolutePath, links));
     } catch (error) {
       if (!(error instanceof PathError)) throw error;
     }
@@ -391,7 +539,8 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     for (const source of listSources(manifest, subpath, condition)) {
       // Decided before touching the disk: whether `dist` has been built must not matter.
       if (isDeniedPath(posix.join(directory, source))) continue;
-      const { path } = sourceFactory.sync(join(root.path, directory), `./${source}`);
+      if (!isSafe(join(root.path, directory, source))) continue;
+      const path = ask(sourceFactory, join(root.path, directory, "package.json"), `./${source}`);
       const accepted = path === undefined ? undefined : confine(path);
       if (accepted !== undefined) return accepted;
     }
@@ -407,17 +556,22 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     // Bundlers accept `./logo.svg?url`.
     const request = cutAt(path, "?");
     // `#` can be a part of the name, or start a suffix as well. The resolver tries both.
-    const requests = [request, cutAt(request, "#")];
+    const requests = [...new Set([request, cutAt(request, "#")])];
     const file = join(root.path, importer);
-    const isPath = PATH_SPECIFIER.test(specifier);
+    // `..?x` and `..#x` are paths as well.
+    const pathRequests = requests.filter((name) => PATH_SPECIFIER.test(name));
+    const isPath = pathRequests.length > 0;
     const isInternal = specifier.startsWith("#");
-    // Decided before touching the disk: `//server/share/x` would open a network connection. As for NUL, no
-    // name has it, and the resolver reads `\0#` as `#`.
-    const isForeign = specifier.includes("\0") || (isPath && !NATIVE_PATH.test(specifier));
+    // Decided before touching the disk. No name has NUL in it, but the resolver reads `\0#` as `#`. Half of
+    // a surrogate pair becomes U+FFFD on the way to it, so it would look for another name than we do.
+    const isForeign =
+      /^\?|\0/.test(specifier) ||
+      !specifier.isWellFormed() ||
+      !pathRequests.every((name) => NATIVE_PATH.test(name));
     if (isForeign || hasDrive(request.replace(/^[A-Za-z]:\//, ""))) {
       return unlocated(isPath || isInternal ? "unresolved" : "external");
     }
-    if (isPath && !requests.every((name) => isInside(resolve(dirname(file), name)))) {
+    if (isPath && !requests.every((name) => isSafe(resolve(dirname(file), name)))) {
       return unlocated("unresolved");
     }
 
@@ -425,21 +579,38 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     const directory = posix.dirname(importer);
     const config = configFor(directory);
     const options = config === undefined ? undefined : findOptions(config, file);
-    const isSafe = options && requests.every((name) => staysInside(options, name));
-    const found = find(file, request, {
-      config: isSafe ? config : undefined,
+    const areOptionsSafe = options && requests.every((name) => staysInside(options, file, name));
+    const scope: Scope = {
+      config: areOptionsSafe ? config : undefined,
       condition,
-      // `package/../../x` leads out of `node_modules`, but `@/../x` can be an alias.
-      onlyAliases:
-        !isPath &&
-        (PARENT_SEGMENT.test(request) ||
-          (isInternal && !requests.every((name) => hasSafeTarget(directory, name)))),
-    });
-    if (found !== undefined) {
-      if (relativeInside(root.path, found)?.split("/").includes("node_modules")) {
+      usesManifest: false,
+    };
+    let found: string | undefined;
+    if (isPath) found = find(file, request, scope);
+    else if (isSafe(join(dirname(file), "package.json"))) {
+      // The resolver looks into the closest `package.json` for every name.
+      const own = findOwnPackage(dirname(file));
+      const internal = isInternal && own ? requests.map((name) => findInternal(own, name)) : [];
+      const isSafeName = (name: string) =>
+        own === undefined || (own !== null && isSafeSelf(own, name));
+      scope.usesManifest = isInternal
+        ? internal.length > 0 && !internal.includes(null)
+        : // `package/../../x` leads out of the package, but `@/../x` can be an alias.
+          !!own && !PARENT_SEGMENT.test(request) && requests.every(isSafeName);
+      found = find(file, request, scope);
+      // `#name` can stand for a package, and then no alias counts.
+      const packages = (internal[0] ?? []).filter(isPackageName).map((name) => cutAt(name, "?"));
+      const names = isInternal ? packages : [request];
+      const outer = isInternal ? { ...scope, config: undefined } : scope;
+      for (const name of found === undefined ? names.filter(isSafeName) : []) {
+        const installed = findInstalled(file, name, outer);
         // Installed as a copy, not as a link: this is not the package of the workspace.
-        return unlocated("external");
+        if (installed?.isCopy) return unlocated("external");
+        found ??= installed?.path;
       }
+    }
+    if (found !== undefined) {
+      if (isInstalled(found)) return unlocated("external");
       const target = confine(found) ?? confine(withoutFragment(found, request));
       if (target !== undefined) return { resolution: "resolved", path: target };
     }
@@ -470,8 +641,8 @@ function isAlias(options: TsconfigCompilerOptions | undefined, specifier: string
 function selectAliases(
   paths: Record<string, string[]>,
   request: string,
-): { targets: string[]; star: string }[] {
-  let selected: { targets: string[]; star: string }[] = [];
+): { target: string; star: string }[] {
+  let selected: { target: string; star: string }[] = [];
   let longest = 0;
   for (const [pattern, targets] of Object.entries(paths)) {
     const star = matchAlias(pattern, request);
@@ -480,7 +651,7 @@ function selectAliases(
     if (length > longest) selected = [];
     if (length < longest) continue;
     longest = length;
-    selected.push({ targets, star });
+    for (const target of targets) selected.push({ target, star });
   }
   return selected;
 }
@@ -497,9 +668,45 @@ function matchAlias(pattern: string, specifier: string): string | undefined {
   return isMatch ? specifier.slice(star, specifier.length - suffix.length) : undefined;
 }
 
-/** On other systems, `C:` is an ordinary name. */
-function hasDrive(path: string): boolean {
-  return process.platform === "win32" && DRIVE_SEGMENT.test(path);
+function isPackageName(target: string): boolean {
+  return !/^[.#]/.test(target);
+}
+
+/** `exports` with a key for each part of the package. Undefined for a mix, which Node.js refuses. */
+function toSubpathMap(exports: unknown): JsonObject | undefined {
+  const keys = isJsonObject(exports) ? Object.keys(exports) : [];
+  const subpaths = keys.filter((key) => key.startsWith("."));
+  if (subpaths.length === 0) return { ".": exports };
+  return isJsonObject(exports) && subpaths.length === keys.length ? exports : undefined;
+}
+
+function leavesPackage(target: string): boolean {
+  return (
+    target === "" || /^[\\/]|\0/.test(target) || PARENT_SEGMENT.test(target) || hasDrive(target)
+  );
+}
+
+/**
+ * Everything that `imports` or `exports` have for a name, under any condition. Null if a target would
+ * leave the package by itself, or if there are too many.
+ */
+function listTargets(map: JsonObject, name: string): string[] | null {
+  const targets: string[] = [];
+  const entries = Object.entries(map);
+  if (entries.length > MAX_KEYS) return null;
+  for (const [key, value] of entries) {
+    // A key with a slash at the end stands for everything below it.
+    const star = matchAlias(/^[^*]*\/$/.test(key) ? `${key}*` : key, name);
+    if (star === undefined) continue;
+    // For the resolver, `https://…` is the name of a package that is not there.
+    const strings = listStrings(value).filter((target) => !URL_SPECIFIER.test(target));
+    if (targets.length + strings.length > MAX_TARGETS) return null;
+    for (const target of strings) {
+      if (!target.includes("*")) targets.push(target);
+      targets.push(fillPattern(target.includes("*") ? target : `${target}*`, star));
+    }
+  }
+  return targets.some(leavesPackage) ? null : targets;
 }
 
 /** Accepts comments and trailing commas, as `tsconfig.json` can have them, and an empty file. */
@@ -514,25 +721,49 @@ function parseJson(text: string | null | undefined): JsonObject | null | undefin
   }
 }
 
-function countKeys(json: string): number {
-  let keys = 0;
-  for (const [, colon] of json.matchAll(JSON_KEY)) if (colon !== undefined) keys++;
-  return keys;
+/** Null if it is not valid, or if the resolver would read something else in it. */
+function parseManifest(text: string | null | undefined): JsonObject | null | undefined {
+  if (typeof text !== "string") return text;
+  try {
+    const value: unknown = JSON.parse(text);
+    return isJsonObject(value) && !hasTwins(text) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
-/** What a JSON value holds at any depth. Not recursive: a hostile file must not overflow the stack. */
-function walk(value: unknown): { keys: number; strings: string[] } {
-  let keys = 0;
+/**
+ * Whether valid JSON has two equal keys in a place that matters. The resolver takes the first of them,
+ * and `JSON.parse()` the last. A dependency that is listed twice is harmless.
+ */
+function hasTwins(manifest: string): boolean {
+  /** The keys of each object that is open. */
+  const open: Set<string>[] = [];
+  let field = "";
+  for (const [token, text = "", colon] of manifest.matchAll(JSON_TOKEN)) {
+    if (token === "{" || token === "[") open.push(new Set());
+    else if (token === "}" || token === "]") open.pop();
+    else if (colon !== undefined) {
+      const key = String(JSON.parse(text));
+      if (open.length === 1) field = key;
+      const keys = open.at(-1);
+      if (keys?.has(key) && MANIFEST_FIELDS.has(field)) return true;
+      keys?.add(key);
+    }
+  }
+  return false;
+}
+
+/** The strings in a JSON value. Not recursive: a hostile file must not overflow the stack. */
+function listStrings(value: unknown): string[] {
   const strings: string[] = [];
   const pending = [value];
   for (const item of pending) {
     if (typeof item === "string") strings.push(item);
     if (typeof item !== "object" || item === null) continue;
-    const nested = Object.values(item);
-    if (!Array.isArray(item)) keys += nested.length;
-    for (const next of nested) pending.push(next);
+    for (const next of Object.values(item)) pending.push(next);
   }
-  return { keys, strings };
+  return strings;
 }
 
 function unlocated(resolution: Exclude<ImportResolution, "resolved">): ResolvedImport {

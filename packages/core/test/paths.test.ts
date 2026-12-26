@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, parse } from "node:path";
 import { test } from "node:test";
 
 import { openRepoRoot, PathError, resolveInRepo, type PathErrorCode } from "../src/index.ts";
-import { copyFixture, createTempDirectory, FIXTURE, writeRepoFile } from "./helpers.ts";
+import {
+  copyFixture,
+  createLinks,
+  createRepo,
+  createTempDirectory,
+  FIXTURE,
+  openPipe,
+  writeRepoFile,
+} from "./helpers.ts";
 
 const root = openRepoRoot(FIXTURE);
 const onWindows = process.platform === "win32";
@@ -118,6 +126,55 @@ test("rejects a link with a harmless name that points to a denied directory", (t
   symlinkSync(join(repo, "node_modules"), join(repo, "vendor"), "junction");
 
   assertRejected("vendor/pkg/index.js", "DENIED", openRepoRoot(repo));
+});
+
+test("follows links step by step, and says where they end", (t) => {
+  const repo = createRepo(t, { "lib/x.ts": "", "../outside/x.ts": "" });
+  const isLinked = createLinks(repo, {
+    direct: "lib",
+    chain: "direct",
+    "file.ts": "lib/x.ts",
+    broken: "lib/missing",
+    "loop-a": "loop-b",
+    "loop-b": "loop-a",
+    outside: "../outside/x.ts",
+    "outside-missing": "../outside/missing.ts",
+    self: ".",
+  });
+  if (!isLinked) return t.skip("Needs the right to create symbolic links");
+  const linked = openRepoRoot(repo);
+  for (const input of ["direct/x.ts", "chain/x.ts", "file.ts", "self/chain/x.ts"]) {
+    assert.equal(resolveInRepo(linked, input).path, "lib/x.ts", input);
+  }
+  assertRejected("broken", "NOT_FOUND", linked);
+  assertRejected("loop-a", "INVALID", linked);
+  assertRejected("self", "INVALID", linked);
+  // It does not tell what exists outside.
+  assertRejected("outside", "OUTSIDE_ROOT", linked);
+  assertRejected("outside-missing", "OUTSIDE_ROOT", linked);
+});
+
+test("never looks at what a link names", { skip: !onWindows && "Windows only" }, async (t) => {
+  const pipe = openPipe(t);
+  const repo = createRepo(t, { "lib/x.ts": "" });
+  const isLinked = createLinks(repo, {
+    file: pipe.path,
+    directory: "//./pipe/",
+    "lib/chain": "file",
+    junction: "lib",
+  });
+  if (!isLinked) return t.skip("Needs the right to create symbolic links");
+  const linked = openRepoRoot(repo);
+  const name = basename(pipe.path);
+  for (const input of ["file", `directory/${name}`, "lib/chain", "junction/chain", "FILE"]) {
+    assertRejected(input, "OUTSIDE_ROOT", linked);
+  }
+  // At the root of a drive, the text of such a link looks like a path on this drive.
+  const { root: drive } = parse(repo);
+  assertRejected(join(linked.path, "file"), "OUTSIDE_ROOT", { path: drive, alias: drive });
+  assert.equal(await pipe.countVisits(), 0);
+  assert.throws(() => realpathSync.native(join(repo, "file")));
+  assert.notEqual(await pipe.countVisits(), 0);
 });
 
 test("a root opened through a link accepts absolute paths written either way", (t) => {

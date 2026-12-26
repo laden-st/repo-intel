@@ -62,14 +62,24 @@
 ## 6. Path inputs are checked before and after `realpath`; the scan follows no links
 
 - **Decision:** `resolveInRepo()` checks confinement and denied names on the path as written, then again
-  on its real path. On Windows it also rejects any colon that does not follow a leading drive letter. The
-  scan skips every symlink and junction.
+  on its real path. In between, `followLinks()` goes through the path name by name: it reads a link with `readlink` and
+  checks the target before anything touches it. `realpath` only gets a path without links. On Windows any colon that
+  does not follow a leading drive letter is rejected too. The scan skips every symlink and junction.
 - **Why:** the first check keeps the process from probing paths outside the root or opening UNC
-  connections. The second catches links and Windows aliases: `.env::$DATA` opens `.env`. A link target
-  inside the repository is indexed under its own path anyway.
-- **Rejected alternative:** a single check on the real path.
-- **Trade-off:** source reachable only through a link is not indexed. A link swapped in between the check
-  and the read is not detected; that takes an attacker who can already write to the repository.
+  connections. `realpath` on a link would do the same for its target: a link to `//server/share` in a repository would
+  send the credentials of the user there. The second check catches Windows aliases: `.env::$DATA` opens `.env`. A link
+  target inside the repository is indexed under its own path anyway.
+- **What counts as outside:** a target that is not written with the path of the root or with the alias it was opened by;
+  one with `..` after a name, since `a/../b` depends on whether `a` is a link; on Windows, a relative link that is
+  reached through an absolute one. There `..` starts from the place of a junction, and not from where that leads (tried:
+  Node.js reads a file next to the repository, while the link itself names one inside). More than 40 links are an
+  error, and so is a loop.
+- **Rejected alternatives:** a single check on the real path; `realpath` first and the check after it, which is too late.
+- **Trade-off:** source reachable only through a link is not indexed. A link inside of the repository that is written in a
+  third way (another junction, a drive made with `subst`) is refused, because only a look at it could tell where it
+  leads. A path costs one `lstat` for each name in it. Something swapped in between the check and the use is not
+  detected: a link in place of a file or directory that was checked. That takes an attacker who can write to the
+  repository while the program runs.
 
 ## 7. Denied names cannot be overridden; `.gitignore` is respected on top
 
@@ -125,26 +135,50 @@
   `#name` or matches `paths` in `tsconfig.json`. Otherwise it is `external`, unless it names a package of the
   repository itself (see 35). The closest `tsconfig.json` is searched by our own code, up to the root, and passed
   explicitly. The search ends at a file that is broken or a link to the outside: its directory has no aliases.
+- **The resolver is given less to decide.** It gets `modules: []`, so it does not search `node_modules`. Our own code finds
+  the package there, up to the root. A copy is `external` at once, and nothing in it is opened. Only if the package is a
+  link to a directory of this repository does the resolver look for it, and then only in the one `node_modules` where
+  the link is. A `#name` that stands for a package is handled in the same way.
 - **What could lead outside is checked before the resolver runs**, since it opens a path before it can be rejected:
+  - Links: `ast/lookups.ts` decides whether the resolver may look for a path. The resolver also opens the same name with other
+    extensions and suffixes, `index.*`, `package.*` and `tsconfig.*` of a directory, and the closest `package.json` along
+    the path as it is written. So the directory is listed once per scan, and a request is refused if a link that leads
+    outside has the same name, or this name and an extension, without regard to case. In doubt it is refused: for `~`,
+    since `LINKED~1` can be the short name of a link, for `:`, and beyond ASCII. The resolver may take what follows `?` or
+    `#` for a suffix, so what is in front of them is checked as well. The same check applies to every target below.
   - Specifiers: a path that leaves the root is `unresolved`. For `package/../x` only aliases are tried. `?query` is cut off,
     and a path is checked with `#fragment` and without. On Windows, a drive in the middle (`x/C:/y`) is refused; on other
     systems `C:/x` and `\x` are, which the resolver would look for in `node_modules`. On Windows `/x` is refused too: the
     resolver looks for it on the drive of the current directory. NUL is refused everywhere, because the resolver reads
-    `\0#` as `#`.
+    `\0#` as `#`, and so is half of a surrogate pair, which becomes U+FFFD on the way to it.
   - `main`: the resolver gets `mainFields: []` and leads to the `package.json` of a directory instead. `main` is applied
     by our own code if it stays in the root; otherwise `index` counts. The resolver gets it as a path from the importing
-    file, whose options have been checked: with `references`, another file can have others.
-  - `imports`: `#name` is only looked up if the closest `package.json` is not above the root and has no equal keys, and if
-    nothing that `imports` has for this name holds `..`, a drive, or a slash or backslash at the start. This is checked with
-    the text for `*` filled in, since `..*..` becomes `../..` with a slash.
+    file, whose options have been checked: with `references`, another file can have others. If a path is the root itself,
+    it gets a slash at the end; for `..` the resolver would also look for `<root>.ts`, next to the root.
+  - `imports` and `exports`: `#name` is only looked up if the closest `package.json` is not above the root and has no equal
+    keys in what the resolver reads, and if nothing that `imports` has for this name, under any condition, holds `..`, a drive, or a slash or
+    backslash at the start. This is checked with the text for `*` filled in, since `..*..` becomes `../..` with a slash.
+    The same goes for `exports` of a linked package, and of the package that the file is in, if the import starts with its
+    name. The name is cut as the resolver does it: `a/b`, `@/x` and `@s/` are names for it. A URL or the name of another
+    package in `exports` is left out, since the resolver refuses it.
   - `extends` and `references`: our own code reads every file they lead to, also in `node_modules`. If one is outside, over
     1 MiB or not valid, the `tsconfig.json` counts as broken and is reported. So does one that extends a `#name`,
-    and on Windows one that names a file with a dot or space at the end or with the name of a device. For `b.json.` the
-    resolver opens `b.json`, while for Node.js there is no such file; with `CON.json` it waits for input for ever.
-  - `paths`, `baseUrl`, `rootDirs`, `moduleSuffixes`: taken from `findTsconfigSync()`. An import that one of them would
-    send outside is resolved without the `tsconfig.json`. Of `paths`, only the entry counts that the resolver chooses: the
+    and on Windows one that names a file with a dot or space at the end or with the name of a device, also in a package
+    (`pkg/CON.json`). For `b.json.` the resolver opens `b.json`, while for Node.js there is no such file; with `CON.json` it
+    waits for input for ever. While it loads a `tsconfig.json`, the resolver cannot be kept from searching `node_modules`. So
+    for a package in `extends`, every `node_modules` up to the root is checked, with `exports` of the package, and `tsconfig` and
+    `main` of every directory that this leads to. A `?` or `#` in the name of the package is refused.
+  - `paths`, `baseUrl`, `rootDirs`, `moduleSuffixes`: taken from `findTsconfigSync()`. A relative import
+    from one of `rootDirs` is checked in all of them; other imports have nothing to do with them. A suffix has to start with
+    a dot. A key `__proto__` in `paths` is invisible to our code, so `paths` with one are not used. An import that one of these options would send outside is resolved without the `tsconfig.json`. Of `paths`, only the entry counts that the resolver chooses: the
     exact name, or else the longest start. Only `./x` and `../x` are not checked against `paths` and `baseUrl`: the
     resolver looks there for `.x`, `.../x` and absolute paths as well.
+  - Limits, since a small file could hold up the scan for minutes: 100 targets for one import, 100 different `rootDirs` and
+    100 suffixes, 10,000 keys in `exports` or `imports`, 10,000 paths behind one `tsconfig.json`, 8 marks (`?`, `#`) in a
+    path, 40 links on the way to a file. What has more is refused.
+- **How the lookups were found:** with links to a local pipe under every name that seemed possible, with random repositories,
+  and in reviews. The worst holes were names that our code and the resolver read in different ways. The options `symlinks: false`
+  and `restrictions` do not keep the resolver from following a link.
 - **Why:** links, aliases and `tsconfig` paths can all lead outside. The resolver's own discovery goes on
   above the root and took a `tsconfig.json` from there. A path such as `//server/share/x` opens a network connection, on
   Windows with the credentials of the user. In `oxc-resolver` 11.25.1 a specifier, `paths`, `baseUrl`, `rootDirs`,
@@ -156,17 +190,21 @@
   read before: when it returns, they have been opened. Of two equal keys in a `package.json` the resolver takes the first
   and `JSON.parse()` the last, so a check could be deceived. It refuses a `tsconfig.json` with `extends` or
   `references` given twice, before it opens anything; a test holds that, since a later version might not.
-- **Rejected alternatives:** the resolver option `tsconfig: "auto"`; its `restrictions` option, which only
+- **Rejected alternatives:** to check only the exact path of an import, since the resolver opens more than that; to list the
+  names it tries instead of comparing their start, which would have to be right for every option; to let it search
+  `node_modules` and check every package first; the resolver option `tsconfig: "auto"`; its `restrictions` option, which only
   filters results after the file has been opened, and does not know the deny list; resolving `paths` and `imports` by our own
   code, which would lose `customConditions`, `moduleSuffixes` and the choice among `references`; a warning for a
   broken `tsconfig.json` that no import depends on, since it changes nothing.
 - **Trade-off:** a directory of a monorepo that is scanned on its own loses its aliases if its `tsconfig.json` extends one
-  above; scan the root instead. An alias is also lost if one of its own targets is outside, and all of them are if
-  `baseUrl` or one of `rootDirs` is, even where the first target would do. An import of a directory costs up to 0.5 ms
-  more the first time. The resolver still looks
-  outside in four cases, and nothing of it is stored: it follows links, as `resolveInRepo()` does (see 6), and a link can
-  point to a network share; it searches `node_modules` and `package.json` above the root; it checks whether a file exists
-  that `exports` names as `./C:/x`, or `main` or `tsconfig` of a package in `extends`. A missing package is `external` even if `paths`
+  above; scan the root instead. An alias is also lost if one of its own targets is outside, even where the first target would do, and all of them are
+  if `baseUrl` is outside. An import of a directory costs up to 0.5 ms
+  more the first time. With the checks for links, a scan of five repositories took up to 16 % longer than before. If a `package.json` is a link to the outside, no import below its directory is resolved. A
+  single file in `node_modules` that is a link into the repository is `external` now, like the copy of a package; a link to a
+  directory is what counts. The resolver still looks outside in three cases, which no link of the repository decides about, and nothing of it is
+  stored: it reads the closest `package.json` above the root if there is none inside; for a package in `extends` it
+  searches `node_modules` above the root; and for an alias that names the root itself it looks for `<root>.ts` next to it.
+  A link that is swapped between the check and the resolver is followed (see 6). A missing package is `external` even if `paths`
   has the fallback `*`, which matches everything. `jsconfig.json` is not read. In `oxc-resolver` 11.25, aliases from project
   `references` do not work if a directory above has `#` in its name.
 
