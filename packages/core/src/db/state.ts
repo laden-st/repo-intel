@@ -18,7 +18,7 @@ export function readState(db: Database, key: StateKey): string | undefined {
   return row && String(row["value"]);
 }
 
-/** Every `tsconfig.json` that could not be loaded when imports were resolved last. */
+/** Every file with settings that could not be used when imports were resolved last, see `ImportResolver`. */
 export function readBrokenConfigs(db: Database): string[] {
   return z.array(RepoPathSchema).parse(JSON.parse(readState(db, "broken_configs") ?? "[]"));
 }

@@ -5,6 +5,9 @@ import { ResolverFactory, type NapiResolveOptions } from "oxc-resolver";
 
 import type { ImportKind, ImportResolution } from "../contracts.ts";
 import { PathError, relativeInside, resolveInRepo, type RepoRoot } from "../fs/paths.ts";
+import { isDeniedPath } from "../fs/policy.ts";
+import { listSources, type ConditionName } from "./package-entry.ts";
+import { openWorkspace } from "./workspace.ts";
 
 const RESOLVE_OPTIONS: NapiResolveOptions = {
   extensions: [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json", ".d.ts"],
@@ -19,12 +22,28 @@ const RESOLVE_OPTIONS: NapiResolveOptions = {
   nodePath: false,
 };
 
+/**
+ * For the source of a package: `dist/x.js` can be made from any kind of file, by a bundler as well.
+ * The path is chosen already, so the `main` of a directory in the package has no say, and could lead
+ * anywhere.
+ */
+const SOURCE_OPTIONS: NapiResolveOptions = {
+  ...RESOLVE_OPTIONS,
+  extensionAlias: {
+    ".js": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx"],
+    ".jsx": [".tsx", ".jsx"],
+    ".mjs": [".mts", ".ts", ".tsx", ".mjs", ".js"],
+    ".cjs": [".cts", ".ts", ".tsx", ".cjs", ".js"],
+  },
+  mainFields: [],
+};
+
 /** `./x`, `..`, `/x`, `C:/x`, `C:x` and their backslash forms: never the name of a package. */
 const PATH_SPECIFIER = /^(?:\.{0,2}(?:[\\/]|$)|[A-Za-z]:)/;
 /** `https://…`, `npm:…`, `virtual:…`. A single letter would be a Windows drive. */
 const URL_SPECIFIER = /^[a-z][a-z\d+.-]+:/i;
-
-type ConditionName = "import" | "require";
+/** The name of a package, which can have a scope, and the path in it. */
+const PACKAGE_SPECIFIER = /^((?:@[^/]+\/)?[^/]+)(?:\/(.*))?$/s;
 
 export type ResolvedImport =
   | { resolution: "resolved"; path: string }
@@ -33,18 +52,24 @@ export type ResolvedImport =
 export interface ImportResolver {
   /** `importer` is the repository path of the file with the import. */
   resolve(importer: string, specifier: string, kind: ImportKind): ResolvedImport;
-  /** Every `tsconfig.json` met so far that could not be loaded; its aliases are not applied. */
+  /**
+   * Every `tsconfig.json` met so far that could not be loaded; its aliases are not applied. Also the
+   * file that declares the packages of a workspace, if it could not be understood.
+   */
   brokenConfigs(): string[];
 }
 
 /**
  * Resolves imports the way TypeScript and bundlers do, but never reports a path that
- * `resolveInRepo()` rejects. It caches the file system: create a new one for every scan.
+ * `resolveInRepo()` rejects. It caches the file system: create a new one for every scan. It looks for the
+ * packages of a workspace at once, and calls `heartbeat` for each directory.
  */
-export function createImportResolver(root: RepoRoot): ImportResolver {
+export function createImportResolver(root: RepoRoot, heartbeat?: () => void): ImportResolver {
+  const workspace = openWorkspace(root, heartbeat);
+  const sourceFactory = new ResolverFactory(SOURCE_OPTIONS);
   const factories = new Map<string, ResolverFactory>();
   const configs = new Map<string, string | undefined>();
-  const brokenConfigs = new Set<string>();
+  const brokenConfigs = new Set<string>(workspace.broken === undefined ? [] : [workspace.broken]);
   const confined = new Map<string, string | undefined>();
 
   function factoryFor(config: string | undefined, condition: ConditionName): ResolverFactory {
@@ -107,6 +132,27 @@ export function createImportResolver(root: RepoRoot): ImportResolver {
     return path;
   }
 
+  /** The source behind an import of a package of this repository, whether or not it is installed. */
+  function resolveInWorkspace(
+    importer: string,
+    specifier: string,
+    condition: ConditionName,
+  ): string | undefined {
+    const [, name, file] = PACKAGE_SPECIFIER.exec(specifier) ?? [];
+    const found = name === undefined ? undefined : workspace.find(posix.dirname(importer), name);
+    if (!found) return undefined;
+    const { directory, manifest } = found;
+    const subpath = file === undefined ? "." : `./${file}`;
+    for (const source of listSources(manifest, subpath, condition)) {
+      // Decided before touching the disk: whether `dist` has been built must not matter.
+      if (isDeniedPath(posix.join(directory, source))) continue;
+      const { path } = sourceFactory.sync(join(root.path, directory), `./${source}`);
+      const accepted = path === undefined ? undefined : confine(path);
+      if (accepted !== undefined) return accepted;
+    }
+    return undefined;
+  }
+
   function resolveImport(importer: string, specifier: string, kind: ImportKind): ResolvedImport {
     if (specifier.startsWith("node:") || isBuiltin(specifier)) return unlocated("builtin");
     if (URL_SPECIFIER.test(specifier)) return unlocated("external");
@@ -126,6 +172,7 @@ export function createImportResolver(root: RepoRoot): ImportResolver {
     const found = factory.resolveFileSync(file, request).path;
     if (found !== undefined) {
       if (relativeInside(root.path, found)?.split("/").includes("node_modules")) {
+        // Installed as a copy, not as a link: this is not the package of the workspace.
         return unlocated("external");
       }
       const path = confine(found) ?? confine(withoutSuffix(found, request));
@@ -136,7 +183,9 @@ export function createImportResolver(root: RepoRoot): ImportResolver {
       isPath ||
       specifier.startsWith("#") ||
       (config !== undefined && isAlias(factory, file, specifier));
-    return unlocated(isOwn ? "unresolved" : "external");
+    if (isOwn) return unlocated("unresolved");
+    const source = resolveInWorkspace(importer, specifier, condition);
+    return source === undefined ? unlocated("external") : { resolution: "resolved", path: source };
   }
 
   return {

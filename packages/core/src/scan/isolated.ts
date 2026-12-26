@@ -29,8 +29,8 @@ const MAX_CRASHES = 50;
 const MAX_TIMEOUTS = 5;
 
 /**
- * For one file. Real ones take less than 0.1 s; the slowest that could be made up, 2 MiB of imports
- * that lead nowhere, would take about 40 s.
+ * For one file. Real ones take less than 0.1 s. 2 MiB of imports that lead nowhere would take about
+ * 40 s, or more than this if they all name a package of the repository.
  */
 const FILE_TIMEOUT_MS = 60_000;
 /** For everything else, where a heartbeat is due every second. */

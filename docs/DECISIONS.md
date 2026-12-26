@@ -120,7 +120,8 @@
 
 - **Decision:** every path the resolver returns goes through `resolveInRepo()`. A path outside the root or
   denied by name is never stored. An import without a target is `unresolved` if its specifier is a path, a
-  `#name` or matches `paths` in `tsconfig.json`, and `external` otherwise. A relative or absolute specifier
+  `#name` or matches `paths` in `tsconfig.json`. Otherwise it is `external`, unless it names a package of the
+  repository itself (see 35). A relative or absolute specifier
   that leaves the root is rejected before the resolver runs. The closest `tsconfig.json` is searched by our
   own code, up to the root, and passed explicitly. The search ends at a file that is broken or a link to the
   outside: its directory has no aliases.
@@ -140,11 +141,11 @@
 
 ## 12. Imports are resolved again, all of them, when the tree changes
 
-- **Decision:** the scan hashes the path of every file it meets, the content of `tsconfig*.json` and
-  `package.json` up to 1 MiB, and the stat data of other JSON files. If the hash differs from the one the stored targets were resolved against, all imports in files that were not
+- **Decision:** the scan hashes the path of every file it meets, the content of `tsconfig*.json`,
+  `package.json` and the `pnpm-workspace.yaml` at the root up to 1 MiB, and the stat data of other JSON files. If the hash differs from the one the stored targets were resolved against, all imports in files that were not
   parsed are resolved again from their stored specifier. The stored hash is deleted when a scan writes its
   first file and written back at the end.
-- **Why:** a new, deleted or renamed file or a changed `tsconfig.json` affects files that did not change.
+- **Why:** a new, deleted or renamed file, a changed `tsconfig.json` or another list of workspace packages affects files that did not change.
   Resolved imports are affected too: a new `utils.ts` takes over from `utils/index.ts`. A missing hash after
   an aborted scan makes the next one repeat the work. Stat data alone can miss an edit: on NTFS, more than
   half of 2,000 quick writes of the same length had the same size, mtime and ctime as the one before.
@@ -152,8 +153,8 @@
   files); parsing the importers again; resolving only `unresolved` imports again (misses
   the case above); tracking which paths each lookup tried (the resolver does not tell).
 - **Trade-off:** adding one file to a repository with 30,000 imports takes about 2 s. Changes in what is not
-  scanned go unnoticed until the tree changes: `node_modules`, for example a workspace link created by
-  `pnpm install`, and ignored files. A `tsconfig.json` can extend a file with another name, for which only
+  scanned go unnoticed until the tree changes: `node_modules`, for example a package that
+  `pnpm install` put there, and ignored files. A `tsconfig.json` can extend a file with another name, for which only
   stat data counts.
 
 ## 13. Cycles are strongly connected components
@@ -478,3 +479,41 @@
   policy next to that of the API.
 - **Trade-off:** two processes. `dist` alone does not work without something that serves it and passes `/api` on. Behind a
   forwarded port with another number, or opened to the network with `--host`, the page gets 403 from the API.
+
+## 35. Imports of workspace packages lead to their sources
+
+- **Decision:** if an import would be `external`, `ast/workspace.ts` checks whether it names a package that the
+  repository declares as its own, and `ast/package-entry.ts` reads from its `package.json` which file is meant. A path in
+  `dist` is replaced by the one in `src` that it is made from. `oxc-resolver` finds the extension, `resolveInRepo()` has
+  the last word. Imports that are `resolved`, `builtin` or `unresolved` stay as they are.
+- **Why:** after a clone nothing is installed or built, and the target would be in `dist`, which is on the deny list. In
+  typescript-eslint this hid 1,016 of 6,471 imports, 19 % of those inside of the repository, so dependents and impact were
+  incomplete. The entry of a package is checked before anything touches the disk, so this step never looks into `dist`, and a
+  build does not change the result.
+- **Packages:** the list `packages` of `pnpm-workspace.yaml`, or else `workspaces` of the `package.json` at the root. The
+  root itself is a package too. If two packages have the same name, both are left out, also for imports of themselves, and
+  the root is no exception. Patterns can have `*`, `**` and `!`; their order does not matter. With any other pattern, or
+  YAML that is not a plain list of strings, there are no packages, and the scan warns about the file. Links and denied
+  directories are not entered. Every manifest goes through `resolveInRepo()` and may have up to 1 MiB.
+- **Templates:** if the closest `package.json` of the importer is not a package of the workspace, and has the imported one
+  among its dependencies without `workspace:`, `link:` or `file:`, the import stays `external`. The templates of
+  `create-vite` want `vite` from the registry, not the one next to them. The same holds if that `package.json` cannot be
+  read or has the imported name itself, and for a copy that is installed in `node_modules`.
+- **`exports`:** a string, conditions, or subpaths, with the rules of Node.js for exact keys, `*` and `null`. The conditions
+  are `node`, `default` and `import` or `require`. `types` comes second, since it can name a declaration file next to the
+  code. Arrays, a mix of both kinds of keys and everything else that is unknown lead nowhere. Without `exports`: `module` and
+  `main` (for `require` the other way round), or `index.js` if there is neither, then `types` and `typings`. A target has to
+  start with `./`, which is added to `main` and the like, and must not contain `..`, `\`, `:`, `?`, `#` or control characters.
+- **`dist`:** `dist/x` and `dist/src/x` lead to `src/x`. That is enough for hono, typescript-eslint, vite and trpc. None of
+  them has `dist/esm`, `dist/cjs` or `dist/types`, so there is no rule for these.
+- **Rejected alternatives:** taking `dist` off the deny list (generated code in every search, and nothing to find before a
+  build); letting `oxc-resolver` read `exports`, with an alias for `dist` (it would follow `main` before anyone could check
+  it); `src/index` for every package, which finds about 57 % of these imports; `outDir` of `tsconfig.json`, which names
+  another directory in trpc and none in vite; a YAML parser for one list; `path.matchesGlob()`, which has no exclusions and
+  is busy for more than 6 s with a pattern of 29 characters.
+- **Trade-off:** a build that does not map `src` to `dist` file by file is not understood: `vite/module-runner` stays
+  `external`. Nor are `lib` and `build` replaced, or conditions such as `source` known. A package of the workspace that wants
+  another version from the registry gets the local one until it is installed. Packages are looked up at the start of every
+  scan, because only there can a slow search be told from a file that hangs: about 0.7 ms each, 0.2 s for the 286 of vite. An
+  import that names a package but no file in it costs 0.4 ms instead of 0.01 ms. A file of 2 MiB made of nothing else would
+  exceed the 60 s of 23 and be left out.

@@ -24,6 +24,9 @@ const MTIME_GRANULARITY_MS = 2000;
 
 const TRANSACTION_MS = 250;
 
+/** Where pnpm declares the packages of a repository. Read only at the root. */
+export const WORKSPACE_MANIFEST = "pnpm-workspace.yaml";
+
 /** How a file compares with the previous scan. An unchanged one is parsed for a new indexer version. */
 export type FileChange = "added" | "changed" | "unchanged";
 
@@ -41,8 +44,8 @@ export interface SourceFile {
 export interface FileIndexer {
   /** Change it to have every file parsed again, whether or not its content changed. */
   readonly version: string;
-  /** Called before the first file of a scan. */
-  begin?(): void;
+  /** Called before the first file of a scan. Call `heartbeat` now and then in work that can take long. */
+  begin?(heartbeat?: () => void): void;
   /**
    * Parses one file and replaces everything stored for `fileId`. The file's row is updated
    * atomically with it. Returns the syntax error to record, if any; an exception aborts the scan and
@@ -52,8 +55,8 @@ export interface FileIndexer {
   /**
    * Called after the last file, in the transaction that removes the deleted ones, unless the scan
    * was aborted. `treeState` is different from the previous scan if any file was added, removed or
-   * renamed, or if a JSON file changed: imports may then lead elsewhere, even in files that were not
-   * parsed. Call `heartbeat` now and then in work that can take long.
+   * renamed, or if a JSON file or `pnpm-workspace.yaml` changed: imports may then lead elsewhere, even
+   * in files that were not parsed. Call `heartbeat` now and then in work that can take long.
    */
   finish?(treeState: string, heartbeat?: () => void): ScanWarning[];
 }
@@ -91,7 +94,7 @@ export function scanRepo({ db, root, indexer, heartbeat }: ScanOptions): ScanRes
     durationMs: 0,
   };
 
-  indexer.begin?.();
+  indexer.begin?.(heartbeat);
   const batch = createTransactionBatch(db, TRANSACTION_MS);
   try {
     for (const entry of walkRepo(root)) {
@@ -279,9 +282,10 @@ function isProvablyUnchanged(previous: KnownFile, stats: Stats): boolean {
 }
 
 /**
- * Every path counts. So does the content of `tsconfig*.json` and `package.json`: two edits of the same
- * length can share all timestamps. Other JSON files, which a `tsconfig.json` may extend, count with
- * their stat data, since a repository can hold thousands of them.
+ * Every path counts. So does the content of `tsconfig*.json`, `package.json` and the
+ * `pnpm-workspace.yaml` at the root: two edits of the same length can share all timestamps. Other JSON
+ * files, which a `tsconfig.json` may extend, count with their stat data, since a repository can hold
+ * thousands of them.
  */
 function recordTreeState(treeState: Hash, root: RepoRoot, entry: WalkEntry): void {
   if (entry.kind === "skipped") {
@@ -289,11 +293,13 @@ function recordTreeState(treeState: Hash, root: RepoRoot, entry: WalkEntry): voi
     return;
   }
   treeState.update(`${entry.path}\0`);
-  if (entry.kind !== "unsupported" || !entry.path.toLowerCase().endsWith(".json")) return;
+  const name = entry.path.toLowerCase();
+  const isConfig = name === WORKSPACE_MANIFEST || isResolverConfig(entry.path);
+  if (entry.kind !== "unsupported" || !(isConfig || name.endsWith(".json"))) return;
   try {
     const file = join(root.path, entry.path);
     const { size, mtimeMs, ctimeMs } = lstatSync(file);
-    if (isResolverConfig(entry.path) && size <= MAX_CONFIG_BYTES) {
+    if (isConfig && size <= MAX_CONFIG_BYTES) {
       treeState.update(createHash("sha256").update(readFileSync(file)).digest());
     } else {
       treeState.update(`${size}\0${mtimeMs}\0${ctimeMs}\0`);

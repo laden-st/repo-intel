@@ -144,7 +144,7 @@ export type ImportKind = z.infer<typeof ImportKindSchema>;
 export const ImportResolutionSchema = z.enum([
   /** A file of this repository, indexed or not. */
   "resolved",
-  /** A package or a URL. */
+  /** A package from elsewhere, or a URL. */
   "external",
   "builtin",
   /** A path or alias that leads nowhere, outside or to a denied file, or a computed specifier. */
@@ -346,7 +346,10 @@ export const IndexStatusSchema = z.object({
   pendingChunks: CountSchema,
   /** Every indexed file with a syntax error or on which the parser failed. */
   parseErrors: z.array(ParseErrorSchema),
-  /** Every `tsconfig.json` that imports depend on and that could not be loaded. */
+  /**
+   * Every `tsconfig.json` that imports depend on and that could not be loaded, and the file that declares
+   * the packages of a monorepo, if it could not be understood.
+   */
   brokenConfigs: z.array(RepoPathSchema),
 });
 export type IndexStatus = z.infer<typeof IndexStatusSchema>;

@@ -3,7 +3,7 @@ import { createCodeStore } from "../db/code.ts";
 import type { Database } from "../db/sqlite.ts";
 import { clearState, readBrokenConfigs, readState, writeState } from "../db/state.ts";
 import type { RepoRoot } from "../fs/paths.ts";
-import type { FileIndexer } from "../fs/scan.ts";
+import { WORKSPACE_MANIFEST, type FileIndexer } from "../fs/scan.ts";
 import { chunkFile } from "../search/chunk.ts";
 import { parseFile } from "./parse.ts";
 import { createImportResolver, type ImportResolver, type ResolvedImport } from "./resolve.ts";
@@ -14,9 +14,11 @@ import { createImportResolver, type ImportResolver, type ResolvedImport } from "
  * an `oxc-parser` upgrade that changes the tree. The next scan then parses every file again; chunks
  * that come out the same keep their embeddings.
  */
-export const INDEXER_VERSION = "2";
+export const INDEXER_VERSION = "3";
 
 const UNKNOWN_TARGET: ResolvedImport = { resolution: "unresolved", path: null };
+const PATHS_NOT_APPLIED = "Could not be loaded; its path aliases are not applied";
+const PACKAGES_NOT_FOUND = "Could not be understood; imports between its packages are external";
 const NOTHING_PARSED = { symbols: [], imports: [], exports: [] };
 
 /**
@@ -26,7 +28,9 @@ const NOTHING_PARSED = { symbols: [], imports: [], exports: [] };
 export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
   const store = createCodeStore(db);
   const chunks = createChunkStore(db);
-  let resolver: ImportResolver = createImportResolver(root);
+  /** Made when a scan begins, since it reads the packages of the workspace. */
+  let resolver: ImportResolver | undefined;
+  const currentResolver = (): ImportResolver => (resolver ??= createImportResolver(root));
   /** Files whose imports were resolved during this scan, against the current tree. */
   let resolvedFiles = new Set<number>();
   let previousTreeState = readState(db, "tree_state");
@@ -34,8 +38,8 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
   return {
     version: INDEXER_VERSION,
 
-    begin() {
-      resolver = createImportResolver(root);
+    begin(heartbeat) {
+      resolver = createImportResolver(root, heartbeat);
       resolvedFiles = new Set();
       previousTreeState = readState(db, "tree_state");
     },
@@ -48,7 +52,7 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
       const parsed =
         parseError === undefined ? parseFile(path, source) : { ...NOTHING_PARSED, parseError };
       const symbolIds = store.replace(fileId, parsed, ({ specifier, kind, isComputed }) =>
-        isComputed ? UNKNOWN_TARGET : resolver.resolve(path, specifier, kind),
+        isComputed ? UNKNOWN_TARGET : currentResolver().resolve(path, specifier, kind),
       );
       // A file with a syntax error has no symbols, but its lines can still be searched.
       chunks.replace(fileId, path, chunkFile(path, source, parsed.symbols), symbolIds);
@@ -59,13 +63,13 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
     finish(treeState, heartbeat) {
       if (treeState !== previousTreeState) {
         resolveStoredImports(heartbeat);
-        writeState(db, "broken_configs", JSON.stringify(resolver.brokenConfigs()));
+        writeState(db, "broken_configs", JSON.stringify(currentResolver().brokenConfigs()));
       }
       writeState(db, "tree_state", treeState);
 
       return readBrokenConfigs(db).map((path) => ({
         path,
-        message: "Could not be loaded; its path aliases are not applied",
+        message: declaresPackages(path) ? PACKAGES_NOT_FOUND : PATHS_NOT_APPLIED,
       }));
     },
   };
@@ -78,10 +82,15 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
     for (const stored of store.resolvableImports()) {
       heartbeat?.();
       if (resolvedFiles.has(stored.fileId)) continue;
-      const target = resolver.resolve(stored.importer, stored.specifier, stored.kind);
+      const target = currentResolver().resolve(stored.importer, stored.specifier, stored.kind);
       if (target.resolution !== stored.resolution || target.path !== stored.resolvedPath) {
         store.updateTarget(stored.id, target);
       }
     }
   }
+}
+
+/** Of all files that can be broken, the others are named `tsconfig.json`. */
+function declaresPackages(path: string): boolean {
+  return path === WORKSPACE_MANIFEST || path === "package.json";
 }

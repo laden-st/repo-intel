@@ -49,7 +49,7 @@ absolute path.
 | Command                            | What it does                                                                                                          |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `index`                            | Brings the index up to date. `--no-vectors` leaves out the embeddings and does not load the model; `--batch-size <n>` |
-| `status`                           | What the index holds, files that could not be parsed, `tsconfig.json` files that could not be loaded                  |
+| `status`                           | What the index holds, files that could not be parsed, `tsconfig.json` and workspace files that could not be loaded    |
 | `search <query>`                   | `--limit <n>`, `--path <prefix>`, `--lang <language>`, `--fts-only` (or `--no-vectors`)                               |
 | `symbol <query>`                   | Symbols by name or the start of a name. `--limit <n>`                                                                 |
 | `deps <path>`, `dependents <path>` | What a file imports, and what imports it. `--no-type-only`                                                            |
@@ -251,6 +251,8 @@ address the server refuses its requests, as it does those of other websites. The
 | `packages/core/src/ast/modules.ts`        | Imports and exports in every syntactic form                                               |
 | `packages/core/src/ast/lines.ts`          | Converts offsets into lines and columns                                                   |
 | `packages/core/src/ast/resolve.ts`        | Import specifier → repository path, confined to the root                                  |
+| `packages/core/src/ast/workspace.ts`      | Finds the packages of a monorepo and decides which imports mean them                      |
+| `packages/core/src/ast/package-entry.ts`  | `exports` and `main` of a `package.json` → the source behind an import                    |
 | `packages/core/src/graph/dependencies.ts` | Dependencies, dependents, graph, impact radius                                            |
 | `packages/core/src/graph/cycles.ts`       | `findImportCycles()`                                                                      |
 | `packages/core/src/graph/exports.ts`      | `resolveExportChain()`: from a barrel to the declaration                                  |
@@ -315,10 +317,11 @@ before it stay indexed. Files that no longer exist, or may no longer be indexed,
 the OS refuses to read keep their previous rows. Writes are committed about every 250 ms, so other
 connections see a scan in progress.
 
-When any file was added, removed or renamed, or a JSON file such as `tsconfig.json` changed, the imports
-of all other files are resolved again from the database, without parsing. A `tsconfig.json` that cannot be
-loaded is reported in `result.warnings`, provided that a file with imports depends on it. Its directory
-then has no path aliases; those of a directory above do not apply.
+When any file was added, removed or renamed, or a JSON file such as `tsconfig.json` or the
+`pnpm-workspace.yaml` at the root changed, the imports of all other files are resolved again from the
+database, without parsing. A `tsconfig.json` that cannot be loaded is reported in `result.warnings`, provided
+that a file with imports depends on it. Its directory then has no path aliases; those of a directory above do
+not apply. The file that declares the packages of a monorepo is reported too if it cannot be understood.
 
 ### What is never indexed
 
@@ -359,8 +362,14 @@ The `resolution` of an import is one of:
 | ------------ | -------------------------------------------------------------------------------------------------------------------------- |
 | `resolved`   | A file of the repository, stored in `resolved_path`. It may be one that is not indexed, such as JSON                       |
 | `builtin`    | A Node.js module                                                                                                           |
-| `external`   | A package or a URL                                                                                                         |
+| `external`   | A package from elsewhere, or a URL                                                                                         |
 | `unresolved` | A path or `tsconfig` alias that leads nowhere, outside the repository or to a denied file; a specifier computed at runtime |
+
+In a monorepo, an import of a neighboring package is `resolved` to its source, without `pnpm install` or a
+build: where its `exports` or `main` name a file in `dist`, the import leads to the one in `src` that it is
+made from. This works for packages that are declared in `pnpm-workspace.yaml` or in `workspaces` of the
+`package.json` at the root. If there is no such source, the import is `external`. The rules are in ADR 35 in
+[docs/DECISIONS.md](docs/DECISIONS.md).
 
 ### Asking the graph
 
