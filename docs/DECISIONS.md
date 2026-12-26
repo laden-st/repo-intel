@@ -114,28 +114,59 @@
 - **Rejected alternative:** storing file ids as targets, which would need a second pass and lose the rest.
 - **Trade-off:** `symbols.kind` has no value for a namespace: only its members are listed, under its name.
   `module.exports` is not an export, so an export chain that enters a CommonJS file ends as `not-found`.
-  A file with a syntax error has no rows at all, because the parser returns no tree for it.
+  After a syntax error the rows are what the parser could save: all of them if it recovers, as from a required
+  parameter after an optional one, and none if it returns no tree, as for a missing brace. Either way the error is
+  stored with the file.
 
 ## 11. `oxc-resolver` finds, `resolveInRepo()` decides
 
 - **Decision:** every path the resolver returns goes through `resolveInRepo()`. A path outside the root or
   denied by name is never stored. An import without a target is `unresolved` if its specifier is a path, a
   `#name` or matches `paths` in `tsconfig.json`. Otherwise it is `external`, unless it names a package of the
-  repository itself (see 35). A relative or absolute specifier
-  that leaves the root is rejected before the resolver runs. The closest `tsconfig.json` is searched by our
-  own code, up to the root, and passed explicitly. The search ends at a file that is broken or a link to the
-  outside: its directory has no aliases.
+  repository itself (see 35). The closest `tsconfig.json` is searched by our own code, up to the root, and passed
+  explicitly. The search ends at a file that is broken or a link to the outside: its directory has no aliases.
+- **What could lead outside is checked before the resolver runs**, since it opens a path before it can be rejected:
+  - Specifiers: a path that leaves the root is `unresolved`. For `package/../x` only aliases are tried. `?query` is cut off,
+    and a path is checked with `#fragment` and without. On Windows, a drive in the middle (`x/C:/y`) is refused; on other
+    systems `C:/x` and `\x` are, which the resolver would look for in `node_modules`. On Windows `/x` is refused too: the
+    resolver looks for it on the drive of the current directory. NUL is refused everywhere, because the resolver reads
+    `\0#` as `#`.
+  - `main`: the resolver gets `mainFields: []` and leads to the `package.json` of a directory instead. `main` is applied
+    by our own code if it stays in the root; otherwise `index` counts. The resolver gets it as a path from the importing
+    file, whose options have been checked: with `references`, another file can have others.
+  - `imports`: `#name` is only looked up if the closest `package.json` is not above the root and has no equal keys, and if
+    nothing that `imports` has for this name holds `..`, a drive, or a slash or backslash at the start. This is checked with
+    the text for `*` filled in, since `..*..` becomes `../..` with a slash.
+  - `extends` and `references`: our own code reads every file they lead to, also in `node_modules`. If one is outside, over
+    1 MiB or not valid, the `tsconfig.json` counts as broken and is reported. So does one that extends a `#name`,
+    and on Windows one that names a file with a dot or space at the end or with the name of a device. For `b.json.` the
+    resolver opens `b.json`, while for Node.js there is no such file; with `CON.json` it waits for input for ever.
+  - `paths`, `baseUrl`, `rootDirs`, `moduleSuffixes`: taken from `findTsconfigSync()`. An import that one of them would
+    send outside is resolved without the `tsconfig.json`. Of `paths`, only the entry counts that the resolver chooses: the
+    exact name, or else the longest start. Only `./x` and `../x` are not checked against `paths` and `baseUrl`: the
+    resolver looks there for `.x`, `.../x` and absolute paths as well.
 - **Why:** links, aliases and `tsconfig` paths can all lead outside. The resolver's own discovery goes on
-  above the root and took a `tsconfig.json` from there. A specifier such as `//server/share/x` would open a
-  network connection. With a `tsconfig.json` that cannot be parsed, the resolver fails on every import, so
-  such a file is detected, reported and left out. Going on to a `tsconfig.json` above it would apply the
+  above the root and took a `tsconfig.json` from there. A path such as `//server/share/x` opens a network connection, on
+  Windows with the credentials of the user. In `oxc-resolver` 11.25.1 a specifier, `paths`, `baseUrl`, `rootDirs`,
+  `extends` and `references` reach such a path (tried with a named pipe, `//./pipe/x`); the others only reached local files.
+  With a `tsconfig.json` that cannot be parsed, the resolver fails on every import, so such a file is detected, reported and
+  left out. Going on to a `tsconfig.json` above it would apply the
   aliases of another project. The resolver gives the same error for a broken alias and a missing package, but
-  `findTsconfigSync()` returns `paths` with everything that `extends` adds, so no parser of our own is needed.
-- **Rejected alternatives:** the resolver option `tsconfig: "auto"`; its `restrictions` option, which does not
-  know the deny list; a warning for a broken `tsconfig.json` that no import depends on, since it changes
-  nothing.
-- **Trade-off:** the resolver itself reads `package.json` files and what `tsconfig.json` names in `extends` or
-  `paths`, also outside the root; nothing of it is stored. A missing package is `external` even if `paths`
+  `findTsconfigSync()` returns `paths` with everything that `extends` adds, as absolute paths. The files themselves have to be
+  read before: when it returns, they have been opened. Of two equal keys in a `package.json` the resolver takes the first
+  and `JSON.parse()` the last, so a check could be deceived. It refuses a `tsconfig.json` with `extends` or
+  `references` given twice, before it opens anything; a test holds that, since a later version might not.
+- **Rejected alternatives:** the resolver option `tsconfig: "auto"`; its `restrictions` option, which only
+  filters results after the file has been opened, and does not know the deny list; resolving `paths` and `imports` by our own
+  code, which would lose `customConditions`, `moduleSuffixes` and the choice among `references`; a warning for a
+  broken `tsconfig.json` that no import depends on, since it changes nothing.
+- **Trade-off:** a directory of a monorepo that is scanned on its own loses its aliases if its `tsconfig.json` extends one
+  above; scan the root instead. An alias is also lost if one of its own targets is outside, and all of them are if
+  `baseUrl` or one of `rootDirs` is, even where the first target would do. An import of a directory costs up to 0.5 ms
+  more the first time. The resolver still looks
+  outside in four cases, and nothing of it is stored: it follows links, as `resolveInRepo()` does (see 6), and a link can
+  point to a network share; it searches `node_modules` and `package.json` above the root; it checks whether a file exists
+  that `exports` names as `./C:/x`, or `main` or `tsconfig` of a package in `extends`. A missing package is `external` even if `paths`
   has the fallback `*`, which matches everything. `jsconfig.json` is not read. In `oxc-resolver` 11.25, aliases from project
   `references` do not work if a directory above has `#` in its name.
 
@@ -317,7 +348,8 @@
 ## 24. The index is in `<repo>/.repo-intel`, and only an update writes to it
 
 - **Decision:** the default is `.repo-intel/index.db` with a `.gitignore` of `*`. The directory is on the deny list.
-  `index` and `POST /api/reindex` refuse to write if the directory or a file of the database is a link. Everything else
+  `index` and `POST /api/reindex` refuse to write if the directory, a file of the database or the `.gitignore` is a link,
+  also one that leads nowhere, since writing to that creates its target. Everything else
   opens the index read-only, with `trusted_schema = OFF`, and fails if it is missing or has another schema version.
 - **Why:** an index next to the code is found without configuration. A repository can come with links, or with an index
   of its own: a link would choose which file is overwritten, and views or triggers could call functions. A question must

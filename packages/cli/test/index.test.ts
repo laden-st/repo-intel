@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -68,6 +68,13 @@ test("does not write through a link that comes with the repository", async (t) =
       writeRepoFile(repo, ".repo-intel/.gitignore", "");
       // A directory link needs no privileges on Windows, and it stands for any link.
       symlinkSync(outside, join(repo, `.repo-intel/index.db${suffix}`), "junction");
+    }),
+  );
+  // The target of the second one does not exist, and writing to the link could create it.
+  await inParallel(["", "new"], (target) =>
+    refuses(t, (repo, outside) => {
+      mkdirSync(join(repo, ".repo-intel"));
+      symlinkSync(join(outside, target), join(repo, ".repo-intel/.gitignore"), "junction");
     }),
   );
 });

@@ -1,6 +1,7 @@
-import { closeSync, existsSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
+import { closeSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 
 import type { FileChange, FileIndexer, SourceFile } from "../fs/scan.ts";
+import { isNotFound } from "../fs/walk.ts";
 
 const HEARTBEAT_INTERVAL_MS = 1000;
 /** Not an entry, so whoever reads the journal passes over it. */
@@ -50,9 +51,15 @@ export function withJournal(
 }
 
 export function readJournal(location: string): Journal {
-  // The process may have ended before it came to create it.
-  if (!existsSync(location)) return { finished: [] };
-  const lines = readFileSync(location, "utf8").split("\n");
+  let content: string;
+  try {
+    content = readFileSync(location, "utf8");
+  } catch (error) {
+    // The process may have ended before it came to create it.
+    if (isNotFound(error)) return { finished: [] };
+    throw error;
+  }
+  const lines = content.split("\n");
   const last = lines.pop();
   const finished = lines.map(parseEntry).filter((entry) => entry !== undefined);
   const current = last ? parseEntry(last) : undefined;

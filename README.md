@@ -267,6 +267,7 @@ address the server refuses its requests, as it does those of other websites. The
 | `packages/core/test/`                     | Tests; `helpers.ts` copies the fixture, `guard.ts` forbids the network to a process       |
 | `fixtures/sample-ts-repo/`                | Small project full of traps, described in its [README](fixtures/sample-ts-repo/README.md) |
 | `docs/DECISIONS.md`                       | Architecture decision records                                                             |
+| `docs/PROGRESS.md`                        | What is done, what comes next, and what has not been checked                              |
 
 ## Using the core
 
@@ -320,8 +321,9 @@ connections see a scan in progress.
 When any file was added, removed or renamed, or a JSON file such as `tsconfig.json` or the
 `pnpm-workspace.yaml` at the root changed, the imports of all other files are resolved again from the
 database, without parsing. A `tsconfig.json` that cannot be loaded is reported in `result.warnings`, provided
-that a file with imports depends on it. Its directory then has no path aliases; those of a directory above do
-not apply. The file that declares the packages of a monorepo is reported too if it cannot be understood.
+that a file with imports depends on it. This includes one that leads out of the repository through `extends` or
+`references`. Its directory then has no path aliases; those of a directory above do not apply. The file that
+declares the packages of a monorepo is reported too if it cannot be understood.
 
 ### What is never indexed
 
@@ -353,8 +355,9 @@ counted, in `result.unsupported`.
 | `index_state` | Setting of the index itself, such as the embedding model of the vectors                                                 |
 
 A constant or class property initialized with a function counts as a `function` or `method`. Declarations
-inside a function are not listed. CommonJS `module.exports` is not read as an export. A file with a syntax
-error, or nested too deeply to be parsed, has chunks but no symbols, imports or exports.
+inside a function are not listed. CommonJS `module.exports` is not read as an export. A file that the parser
+gives up on, such as one with a missing brace or nested too deeply, has chunks but no symbols, imports or
+exports. After an error that the parser recovers from, such as a misplaced decorator, it has them all the same.
 
 The `resolution` of an import is one of:
 
