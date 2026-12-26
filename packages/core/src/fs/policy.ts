@@ -35,20 +35,16 @@ const DENIED_PATTERNS = [
   /\.(?:pem|key|p12|pfx|jks|keystore|ppk|kdbx|asc|gpg)$/,
 ];
 
-const STRING_SYNTAX = /\\[rn]|["'`+,\s]/.source;
-
-/** Precedes the key material in encrypted PEM and in PGP keys. */
-const ARMOR_HEADER =
-  /(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): [^\\\r\n"'`]{0,200}(?=[\\\r\n"'`])/
-    .source;
-
+const KEY_START = "-----BEGIN ";
+/** The rest of the header. All expressions for keys are sticky: they match at one position or not at all. */
+const KEY_LABEL = /(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/y;
 /**
- * A key header followed by key material; a bare header in a parser or a comment does not match.
- * Armor headers are capped in length to keep the match linear on hostile input.
+ * What can stand between the header and the key: the syntax of strings in source code, or an armor header
+ * of encrypted PEM and of PGP keys. Its length is capped to bound the work at each position.
  */
-const EMBEDDED_PRIVATE_KEY = new RegExp(
-  `-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:${STRING_SYNTAX}|${ARMOR_HEADER})*[A-Za-z0-9+/]{32}`,
-);
+const KEY_FILLER =
+  /\\[rn]|["'`+,\s]|(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): [^\\\r\n"'`]{0,200}(?=[\\\r\n"'`])/y;
+const KEY_MATERIAL = /[A-Za-z0-9+/]{32}/y;
 
 const DECLARATION_FILE = /\.d\.[cm]?ts$/;
 
@@ -102,13 +98,42 @@ export function inspectContent(content: Buffer): InspectedContent {
   if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { skipReason: "binary" };
 
   const source = content.toString("utf8");
-  if (EMBEDDED_PRIVATE_KEY.test(source)) return { skipReason: "private-key" };
+  if (hasPrivateKey(source)) return { skipReason: "private-key" };
 
   const lineCount = countLines(source);
   if (source.length / Math.max(lineCount, 1) > MINIFIED_AVERAGE_LINE_LENGTH) {
     return { skipReason: "minified" };
   }
   return { source, lineCount };
+}
+
+/**
+ * Whether a key header is followed by key material; a bare header in a parser or a comment does not count.
+ *
+ * An armor header can contain a key header, so the text after one can be reached from thousands of others.
+ * Each position is therefore visited once. As a single expression, this took minutes for a hostile file.
+ */
+function hasPrivateKey(source: string): boolean {
+  let visited: Uint8Array | undefined;
+  let start = source.indexOf(KEY_START);
+  for (; start !== -1; start = source.indexOf(KEY_START, start + 1)) {
+    let at = findEnd(KEY_LABEL, source, start + KEY_START.length);
+    if (at === undefined) continue;
+    visited ??= new Uint8Array(source.length + 1);
+    while (at !== undefined && visited[at] === 0) {
+      visited[at] = 1;
+      // First, because key material can start with a plus, which is string syntax as well.
+      if (findEnd(KEY_MATERIAL, source, at) !== undefined) return true;
+      at = findEnd(KEY_FILLER, source, at);
+    }
+  }
+  return false;
+}
+
+/** Where the match of a sticky expression ends that starts at this position. */
+function findEnd(sticky: RegExp, source: string, at: number): number | undefined {
+  sticky.lastIndex = at;
+  return sticky.test(source) ? sticky.lastIndex : undefined;
 }
 
 function countLines(source: string): number {

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
-import { detectLanguage, inspectContent, isDeniedName } from "../src/fs/policy.ts";
-import { RepoPathSchema } from "../src/index.ts";
+import { detectLanguage, inspectContent, isDeniedName, MAX_FILE_BYTES } from "../src/fs/policy.ts";
+import { recordUnparsable, RepoPathSchema } from "../src/index.ts";
+import { createRepo, indexRepo, writeRepoFile } from "./helpers.ts";
 
 const KEY_LINE = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7";
 const skipReason = (source: string) => inspectContent(Buffer.from(source)).skipReason;
@@ -43,6 +45,94 @@ test("does not mistake code about keys for a key", () => {
     `const pub = "-----BEGIN PGP PUBLIC KEY BLOCK-----\\n\\n${KEY_LINE}";\n`,
   ]) {
     assert.equal(skipReason(source), undefined, source);
+  }
+});
+
+const HEADER = "-----BEGIN PRIVATE KEY-----";
+const KEY = "A".repeat(32);
+const ARMOR_NAMES = "Proc-Type,DEK-Info,Version,Comment,Hash,Charset,MessageID".split(",");
+
+test("finds a key wherever it can start", () => {
+  const found = [
+    // A plus is string syntax and key material as well.
+    `${HEADER} +${KEY.slice(1)}`,
+    `${HEADER} ${"+".repeat(32)}`,
+    `${HEADER} "++++${KEY.slice(4)}`,
+    // Headers inside each other.
+    `-----BEGIN ${HEADER} ${KEY}`,
+    `${HEADER}${HEADER.slice(5)}${KEY}`,
+    `${HEADER} Hash: ${HEADER}"${KEY}`,
+    `${HEADER} Hash: ${HEADER} x"${KEY}`,
+    `${HEADER} Hash: ${KEY}"${KEY}`,
+    ...["", "RSA ", "PGP ", "A1 B2 "].flatMap((type) => [
+      `-----BEGIN ${type}PRIVATE KEY-----\n${KEY}`,
+      `-----BEGIN ${type}PRIVATE KEY BLOCK-----\n${KEY}`,
+    ]),
+    ...["", "\\n", "\\r", "\n", "\r", "\t", "\u00a0", "'", '"', "`", ","].map(
+      (separator) => `${HEADER}${separator}${KEY}`,
+    ),
+    ...["\\n", "\\r", "\n", "\r", "'", '"', "`"].map((end) => `${HEADER}\nHash: é😀${end}${KEY}`),
+    ...ARMOR_NAMES.flatMap((name) => [
+      `${HEADER}\n${name}: \n${KEY}`,
+      `${HEADER}\n${name}: ${".".repeat(200)}\n${KEY}`,
+    ]),
+  ];
+  for (const source of found) assert.equal(skipReason(source), "private-key", source);
+});
+
+test("a key header without a key right after it does not count", () => {
+  const notFound = [
+    HEADER,
+    `${HEADER} ${KEY.slice(1)}`,
+    `${HEADER} "++++${KEY.slice(5)}`,
+    `-----BEGIN ${HEADER} ${KEY.slice(1)}`,
+    // The value of an armor header is not a key, and it needs an end.
+    `${HEADER} Hash: ${KEY}"`,
+    `${HEADER} Hash: ${KEY}`,
+    `${HEADER} Hash: `,
+    `${HEADER} Other: ${HEADER} x"${KEY}`,
+    ...["\\t", "\\\\n", "\\", "\u200b", ";", ".", "-", "é", "😀"].map(
+      (separator) => `${HEADER}${separator}${KEY}`,
+    ),
+    ...["", ",", "\t", "\u2028"].map((end) => `${HEADER}\nHash: x${end}${KEY}`),
+    ...ARMOR_NAMES.map((name) => `${HEADER}\n${name}: ${".".repeat(201)}\n${KEY}`),
+    ...["rsa ", " ", "RSA  ", "RSA-", "É "].map(
+      (type) => `-----BEGIN ${type}PRIVATE KEY-----\n${KEY}`,
+    ),
+  ];
+  for (const source of notFound) assert.equal(skipReason(source), undefined, source);
+});
+
+/** A text of about this size in which every key header leads to all the text after it. */
+function chainKeyHeaders(line: string, size: number): string {
+  return HEADER + line.repeat(Math.floor((size - HEADER.length) / line.length));
+}
+
+/** The small size first: if the time grows with the square again, a test fails after seconds. */
+const CHAIN_SIZES = [200_000, MAX_FILE_BYTES];
+
+test("key headers inside each other do not multiply the work", () => {
+  for (const line of [`\nHash: ${HEADER}`, `Hash: ${HEADER}"\n`]) {
+    for (const size of CHAIN_SIZES) {
+      const content = Buffer.from(chainKeyHeaders(line, size));
+      const startedAt = performance.now();
+      assert.equal(inspectContent(content).skipReason, undefined);
+      assert.ok(performance.now() - startedAt < 1000, `${size} bytes`);
+    }
+  }
+});
+
+test("a file full of key headers does not hold up the process that records it", (t) => {
+  const { db, root, indexer } = indexRepo(t, createRepo(t, {}));
+  for (const size of CHAIN_SIZES) {
+    const source = chainKeyHeaders(`\nHash: ${HEADER}`, size);
+    writeRepoFile(root.path, "a.ts", source);
+    const contentHash = createHash("sha256").update(source).digest("hex");
+    const file = { path: "a.ts", contentHash, parseError: "crashed" };
+    const startedAt = performance.now();
+    assert.equal(recordUnparsable({ db, root, indexer }, file), true);
+    // Nearly all of it goes into the full-text index.
+    assert.ok(performance.now() - startedAt < 3000, `${size} bytes`);
   }
 });
 
