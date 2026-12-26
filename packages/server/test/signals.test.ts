@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { buildIndex } from "../../core/test/helpers.ts";
+import { buildIndex, CLI } from "../../core/test/helpers.ts";
 import {
   countStored,
   findScanner,
@@ -18,12 +18,10 @@ import {
 import { copyIndexedFixture } from "../../mcp/test/helpers.ts";
 import { errorOf, send } from "./helpers.ts";
 
-const SERVER = join(import.meta.dirname, "../src/index.ts");
-
 async function startServer(t: TestContext) {
   const repo = copyIndexedFixture(t);
-  const args = ["--repo", repo, "--port", "0", "--no-vectors"];
-  const program = startProgram(t, SERVER, args);
+  const args = ["serve", "--repo", repo, "--port", "0", "--no-vectors"];
+  const program = startProgram(t, CLI, args);
   await waitUntil("the address is printed", () => program.written().endsWith("\n"));
   const port = Number(new URL(program.written().trim()).port);
   return { repo, program, port };

@@ -7,6 +7,7 @@ import type { Embedder } from "../search/embedder.ts";
 import { InterruptedError, scanIsolated } from "./isolated.ts";
 
 const PROGRESS_INTERVAL_MS = 5000;
+const CAN_BE_STOPPED = "If it is stopped, the next run goes on from there";
 
 export interface UpdateIndexOptions {
   root: RepoRoot;
@@ -66,11 +67,14 @@ async function embedAll(
   signal.throwIfAborted();
   // Before anything is written: without a model, the vectors of another one stay as they are.
   const embedder = await loadEmbedder();
-  let reportedAt = performance.now();
+  const startedAt = performance.now();
+  let reportedAt = startedAt;
   const onProgress = (done: number, pending: number): void => {
-    if (performance.now() - reportedAt < PROGRESS_INTERVAL_MS) return;
-    reportedAt = performance.now();
-    log(`Embedded ${done} of ${done + pending} chunks`);
+    const now = performance.now();
+    if (now - reportedAt < PROGRESS_INTERVAL_MS) return;
+    const progress = describeProgress(done, pending, now - startedAt);
+    log(reportedAt === startedAt ? `${progress}. ${CAN_BE_STOPPED}` : progress);
+    reportedAt = now;
   };
   return embedPendingChunks({
     db,
@@ -80,6 +84,15 @@ async function embedAll(
     onProgress,
     ...(batchSize !== undefined && { batchSize }),
   });
+}
+
+/** The rest is expected to take as long for each chunk as what is done. */
+export function describeProgress(done: number, pending: number, elapsedMs: number): string {
+  const progress = `Embedded ${done} of ${done + pending} chunks`;
+  if (done === 0 || pending === 0) return progress;
+  const seconds = Math.ceil(((elapsedMs / done) * pending) / 1000);
+  const left = seconds < 100 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
+  return `${progress}, about ${left} left`;
 }
 
 function toMessage(error: unknown): string {

@@ -18,9 +18,10 @@ const MAX_PORT = 65_535;
 export const HELP = `Serves the index of a repository over HTTP, to programs on this machine only.
 Create the index first, with "repo-intel index".
 
-Usage: repo-intel-server [options]
+Usage: repo-intel serve [options]
 
 Options:
+  --ui                  Also serve the web UI, which needs nothing else
   --port <n>            Port on ${HOST}, 0 for any free one (default: ${DEFAULT_PORT})
   --cors-origin <url>   A web page on this machine that may use the server, such as
                         http://localhost:5173. Can be given several times
@@ -35,12 +36,14 @@ export interface ServerCommand {
   help: boolean;
   port: number;
   corsOrigins: string[];
+  withUi: boolean;
   context: Omit<ContextOptions, "log">;
 }
 
 export function parseServerOptions(args: readonly string[]): ServerCommand {
   // --host is known only to say why there is none.
-  const { help, context, more } = parseServeOptions(args, ["port", "cors-origin", "host"]);
+  const values = ["port", "cors-origin", "host"];
+  const { help, context, more, flags } = parseServeOptions(args, values, ["ui"]);
   const { port = [], "cors-origin": corsOrigins = [], host = [] } = more;
   if (host.some((name) => name !== HOST)) {
     throw new UsageError(
@@ -55,7 +58,8 @@ export function parseServerOptions(args: readonly string[]): ServerCommand {
     }
   }
   // The last one counts, but a wrong one does not go unnoticed.
-  return { help, context, corsOrigins, port: port.map(parsePort).at(-1) ?? DEFAULT_PORT };
+  const lastPort = port.map(parsePort).at(-1) ?? DEFAULT_PORT;
+  return { help, context, corsOrigins, withUi: flags.has("ui"), port: lastPort };
 }
 
 function parsePort(text: string): number {

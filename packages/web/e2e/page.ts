@@ -10,6 +10,7 @@ import { preview } from "vite";
 
 import { startTestServer } from "../../server/test/helpers.ts";
 import type { RunningServer } from "../../server/src/serve.ts";
+import { readUi } from "../../server/src/ui.ts";
 
 const WEB = join(import.meta.dirname, "..");
 const DEADLINE_MS = 15_000;
@@ -22,6 +23,10 @@ declare global {
     pwned?: unknown;
   }
 }
+
+/** What sends the page: `repo-intel serve --ui`, or `vite preview`, which passes `/api` on to the server. */
+export const FRONTS = ["serve --ui", "vite preview"] as const;
+export type Front = (typeof FRONTS)[number];
 
 export interface OpenedPage {
   page: Page;
@@ -37,14 +42,15 @@ export interface OpenedPage {
 export async function openPage(
   t: TestContext,
   type: BrowserType,
+  front: Front,
   options: { repo?: string } = {},
 ): Promise<OpenedPage> {
-  const { repo, server, logged } = await startTestServer(t, options);
-  // As a user would name another server than the default one.
-  process.env["VITE_API_TARGET"] = server.url;
-  const vite = await preview({ root: WEB, logLevel: "silent", preview: { port: 0 } });
-  t.after(() => vite.close());
-  const origin = `http://127.0.0.1:${(vite.httpServer.address() as AddressInfo).port}`;
+  const isServed = front === "serve --ui";
+  const { repo, server, logged } = await startTestServer(t, {
+    ...options,
+    ...(isServed && { ui: readUi() }),
+  });
+  const origin = isServed ? server.url : await startPreview(t, server);
 
   const browser = await type.launch();
   t.after(() => browser.close());
@@ -99,6 +105,14 @@ export async function openPage(
       );
     },
   };
+}
+
+async function startPreview(t: TestContext, server: RunningServer): Promise<string> {
+  // As a user would name another server than the default one.
+  process.env["VITE_API_TARGET"] = server.url;
+  const vite = await preview({ root: WEB, logLevel: "silent", preview: { port: 0 } });
+  t.after(() => vite.close());
+  return `http://127.0.0.1:${(vite.httpServer.address() as AddressInfo).port}`;
 }
 
 /** Waits until something is true, and says what it was at the end if that takes too long. */

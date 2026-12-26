@@ -11,7 +11,7 @@ import type { BrowserType, Page } from "playwright";
 
 import { buildIndex, createRepo, writeRepoFile } from "../../core/test/helpers.ts";
 import { get } from "../../server/test/helpers.ts";
-import { openPage, until, waitForDrawing } from "./page.ts";
+import { FRONTS, openPage, until, waitForDrawing, type Front } from "./page.ts";
 
 const showView = (page: Page, name: string) =>
   page.getByRole("navigation", { name: "Views" }).getByRole("button", { name }).click();
@@ -101,13 +101,17 @@ const ATTEMPTS: [what: string, refusal: RegExp, attempt: (address: string) => vo
 const LIMIT = { timeout: 60_000 };
 
 export function defineScenarios(type: BrowserType): void {
-  const name = type.name();
+  for (const front of FRONTS) defineScenariosFor(type, front);
+}
+
+function defineScenariosFor(type: BrowserType, front: Front): void {
+  const name = `${type.name()}, ${front}`;
 
   test(
     `${name}: the graph is arranged in a worker and drawn, also after a filter`,
     LIMIT,
     async (t) => {
-      const { page, server, workers, assertClean } = await openPage(t, type);
+      const { page, server, workers, assertClean } = await openPage(t, type, front);
       const all = await waitForDrawing(page);
       assert.equal(workers.length, 1);
       assert.match(workers[0] ?? "", /\/assets\/elk-worker[\w.-]*\.js$/);
@@ -149,7 +153,7 @@ export function defineScenarios(type: BrowserType): void {
   );
 
   test(`${name}: the filter can be changed while the first graph is arranged`, LIMIT, async (t) => {
-    const { page, workers, assertClean } = await openPage(t, type);
+    const { page, workers, assertClean } = await openPage(t, type, front);
     const rounds = 5;
     for (let round = 0; round < rounds; round++) {
       // oxlint-disable no-await-in-loop -- One after the other.
@@ -165,7 +169,7 @@ export function defineScenarios(type: BrowserType): void {
   });
 
   test(`${name}: a file that is clicked in the graph is explained`, LIMIT, async (t) => {
-    const { page, server, assertClean } = await openPage(t, type);
+    const { page, server, assertClean } = await openPage(t, type, front);
     const path = "src/utils/math.ts";
     await filterOf(page).fill(path);
     await waitForFiles(page, 1);
@@ -205,7 +209,7 @@ export function defineScenarios(type: BrowserType): void {
   });
 
   test(`${name}: search, symbols and citations lead to the graph`, LIMIT, async (t) => {
-    const { page, assertClean } = await openPage(t, type);
+    const { page, assertClean } = await openPage(t, type, front);
     await showView(page, "Search");
     await page.getByLabel("Words, identifiers or a question").fill("capitalize");
     await page.getByLabel("Path starts with").fill("src/utils/");
@@ -250,7 +254,7 @@ export function defineScenarios(type: BrowserType): void {
   });
 
   test(`${name}: a reindex brings a new file into the page`, LIMIT, async (t) => {
-    const { page, repo, assertClean } = await openPage(t, type);
+    const { page, repo, assertClean } = await openPage(t, type, front);
     await waitForDrawing(page);
     const [, count = ""] =
       /\((\d+)\)/.exec(
@@ -294,7 +298,7 @@ export { value as "<svg onload=window.pwned=1>" };
       if (isNameAllowed) files[`src/${image}.ts`] = 'import "./evil.ts";\n';
       const repo = createRepo(t, files);
       buildIndex(repo);
-      const { page, assertClean } = await openPage(t, type, { repo });
+      const { page, assertClean } = await openPage(t, type, front, { repo });
 
       const names = await waitForFiles(page, Object.keys(files).length);
       assert.ok(names.includes("src/\\u202egnp.ts"), names.join());
@@ -346,7 +350,7 @@ export { value as "<svg onload=window.pwned=1>" };
     t.after(() => foreign.close());
     const address = `http://127.0.0.1:${(foreign.address() as AddressInfo).port}`;
 
-    const { page, assertClean } = await openPage(t, type);
+    const { page, assertClean } = await openPage(t, type, front);
     await waitForDrawing(page);
     await assertClean();
     for (const [what, refusal, attempt] of ATTEMPTS) {

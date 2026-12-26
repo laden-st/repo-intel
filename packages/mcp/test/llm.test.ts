@@ -4,7 +4,6 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
 import { gzipSync } from "node:zlib";
@@ -13,11 +12,11 @@ import { Client, JSONRPC_VERSION } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { ExplainResult } from "@repo-intel/core";
 
+import { CLI } from "../../core/test/helpers.ts";
 import { SIGNAL_TEST, waitUntil } from "../../core/test/processes.ts";
 import { explain } from "../src/explain.ts";
 import { connectClient, copyIndexedFixture, errorText, openTestContext } from "./helpers.ts";
 
-const STDIO = join(import.meta.dirname, "../src/stdio.ts");
 const API_KEY = "sk-test-0123456789";
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const CALL = { name: "explain_with_llm", arguments: { question: "How does capitalize work?" } };
@@ -107,7 +106,7 @@ test(
     const start = async (...args: string[]) => {
       const transport = new StdioClientTransport({
         command: process.execPath,
-        args: [STDIO, "--repo", repo, "--no-vectors", ...args],
+        args: [CLI, "mcp", "--repo", repo, "--no-vectors", ...args],
         env,
         stderr: "pipe",
       });
@@ -260,7 +259,7 @@ test(
 
 test("a signal ends the program while it waits", SIGNAL_TEST, async (t) => {
   const { env, received, abandoned } = await startService(t, () => {});
-  const child = spawn(process.execPath, [STDIO, "--repo", copyIndexedFixture(t)], {
+  const child = spawn(process.execPath, [CLI, "mcp", "--repo", copyIndexedFixture(t)], {
     env: { ...process.env, ...env },
     stdio: ["pipe", "ignore", "ignore"],
   });

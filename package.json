@@ -2,14 +2,16 @@
   "name": "repo-intel",
   "version": "0.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
-    "typecheck": "pnpm -r run typecheck && tsc -p fixtures/sample-ts-repo",
+    "typecheck": "pnpm -r run typecheck && tsc -p packaging && tsc -p fixtures/sample-ts-repo",
     "lint": "oxlint && oxfmt --check",
     "format": "oxfmt",
     "test": "pnpm -r run test",
     "e2e": "pnpm --filter @repo-intel/web run e2e",
-    "build": "pnpm --filter @repo-intel/web run build",
+    "build": "pnpm --filter @repo-intel/web run build && node packaging/build.ts",
+    "test:package": "pnpm build && node --test \"packaging/**/*.test.ts\"",
     "repo-intel": "node packages/cli/src/index.ts"
   },
   "devDependencies": {

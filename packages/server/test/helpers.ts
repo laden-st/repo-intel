@@ -7,6 +7,7 @@ import type { ContextOptions } from "@repo-intel/mcp";
 
 import { copyIndexedFixture, openTestContext } from "../../mcp/test/helpers.ts";
 import { startServer, type RunningServer } from "../src/serve.ts";
+import type { Ui } from "../src/ui.ts";
 
 export interface TestServer {
   repo: string;
@@ -21,11 +22,12 @@ export async function startTestServer(
   {
     repo = copyIndexedFixture(t),
     corsOrigins = [],
+    ui,
     ...options
-  }: Partial<ContextOptions> & { repo?: string; corsOrigins?: string[] } = {},
+  }: Partial<ContextOptions> & { repo?: string; corsOrigins?: string[]; ui?: Ui } = {},
 ): Promise<TestServer> {
   const { context, logged } = openTestContext(t, repo, { vectors: false, ...options });
-  const server = await startServer({ context, port: 0, corsOrigins });
+  const server = await startServer({ context, port: 0, corsOrigins, ui });
   t.after(() => server.close());
   return { repo, server, logged };
 }

@@ -3,8 +3,7 @@
 Where the work stands, so that any session can go on from here. Decisions belong in
 [DECISIONS.md](DECISIONS.md); this file is only about what is done, what is next and what is not known.
 
-**Now:** M2 is done and committed on top of `6f8e815` (2026-12-26). M0 and M1 are:
-`d9ac70c` and `c9ee0a4`, `ea8b7d8` and `6f8e815`. **Next step:** M3, in a new session, after the questions marked "before M3" below.
+**Now:** M3 is done and committed on top of `dc577b3` (2026-12-27). Before it: M0 (`d9ac70c`, `c9ee0a4`), M1 (`ea8b7d8`, `6f8e815`) and M2 (`d56ae8c`, `dc577b3`). **Next step:** M4a, in a new session.
 
 ## Rules for every milestone
 
@@ -127,7 +126,7 @@ a repository on a network share.
 
 ## M2: done
 
-On top of `6f8e815`. No remote, so the workflow has never run.
+On top of `6f8e815`, committed as `d56ae8c` and `dc577b3`. No remote, so the workflow has never run.
 
 | Check                              | Windows 10                                                                    | Linux (WSL2, Ubuntu 26.04)                                                              |
 | ---------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -187,7 +186,7 @@ private place. With a copy of `firefox-1543` elsewhere and `PLAYWRIGHT_BROWSERS_
   (`package.json`, `node_modules`, `<root>.ts`, see ADR 11) is allowed there as well.
 - The signal tests need a scan that is still running 0.3 s after its start. They use 1,500 files, about 2 s here. A much faster
   machine fails with "1500 files were stored".
-- After a second Ctrl+C, a `repo-intel-scan-*` directory stays in the temporary directory. M3 has that on its list.
+- After a second Ctrl+C, a `repo-intel-scan-*` directory stays in the temporary directory. Settled in M3.
 - The browser tests are not a part of `pnpm test`, so they are easy to forget before a change of the page is committed.
 
 **Not verified:** the workflow, which has never run: `playwright install --with-deps`, `strace` on the runner, and all of macOS (signals and
@@ -196,6 +195,66 @@ on 2026-12-26, so this is not left for the push; `actionlint` did not run, only 
 a file named `<img src=x onerror=…>.ts` (the index and the command line were tried with it); Ctrl+C in a real console of
 Windows; a released Firefox, and Safari; a real language model, or one behind HTTPS.
 
+## M3: done
+
+On top of `dc577b3`. The owner chose the name `repo-intelligence` (the command stays `repo-intel`), the MIT license, and that the old entry
+points go away. Version 0.1.0, `private: true`.
+
+| Check                                  | Windows 10                                                       | Linux (WSL2, Ubuntu 26.04)                                    |
+| -------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------- |
+| `pnpm typecheck`, `lint`, `build`      | exit 0                                                           | exit 0                                                        |
+| Tests: core, cli, mcp, server, web     | 224 + 24 + 25 + 27 + 16 = 316 pass, 0 fail, 23 skipped           | 222 + 30 + 30 + 33 + 16 = 331 pass, 0 fail, 7 skipped, 1 todo |
+| Skipped                                | as in M2: signals, only for Linux, the real model                | as in M2; the todo is `src/a\b.ts`, for M4a                   |
+| `pnpm test:package`: 5 tests           | pass, installed with pnpm outside of the repository              | pass                                                          |
+| `npm install --ignore-scripts`         | works, 57 packages; `index` with the real model and `search` too | not run                                                       |
+| Browsers: 7 scenarios, 2 ways to serve | Chromium, Firefox and WebKit: 42 pass                            | not run: no browsers there                                    |
+| `pnpm audit`                           | no known vulnerability                                           |                                                               |
+
+**What is new**
+
+- **One program.** `repo-intel serve`, `serve --ui` and `mcp` are commands. `packages/mcp/src/stdio.ts` and
+  `packages/server/src/index.ts` cannot be started any more: **the configuration of an MCP client that names the first one has to be
+  changed** to `packages/cli/src/index.ts mcp`. No other command loads the HTTP server or the MCP library, which a test holds.
+- **The page from a fixed list** (ADR 39): five routes, read at the start. Only `/` has a policy that allows scripts. `Host` and `Origin`
+  are checked for it too. All browser scenarios run against `serve --ui` and against `vite preview`.
+- **One package** (ADR 38): `pnpm build` makes it in `dist/npm`, `pnpm test:package` installs and runs it. With `THIRD_PARTY_NOTICES`, which has the
+  EPL-2.0 and the source of `elkjs`. ADR 33 said that all of `elkjs` stays a file of its own; a small part of it is in the script
+  of the page, and the notices say so.
+- **Synchronous search: stays.** Measured first, see ADR 26: 20 at once take 0.6 s by words and 3 to 3.5 s with vectors, for 48,093 chunks.
+- **Left over `repo-intel-scan-*`** are removed by a later scan, once they are a week old (ADR 23).
+- **`index`** says after 5 s how long embedding will take: "Embedded 64 of 569 chunks, about 41 s left".
+
+**Changed files:** new are `packaging/`, `LICENSE`, `core/src/version.ts`, `core/src/scan/temporary.ts`, `server/src/{run,ui}.ts` and the
+tests `core/test/temporary`, `server/test/ui`, `cli/test/programs`, `packaging/package.test.ts`. Changed: `cli/src/{args,index,output,run}.ts`,
+`core/src/index.ts`, `core/src/scan/{isolated,update}.ts`, `mcp/src/{index,options,server,stdio}.ts`,
+`server/src/{app,args,index,serve}.ts`, `web/vite.config.ts` and three texts in `web`, the tests that start a program, `web/e2e/`, the
+manifests, the lockfile (only the links from `cli` to `mcp` and `server`), `ci.yml`, `README.md`, ADR 1, 22, 23, 26, 30, 33, 34, 36, 37, and
+38 and 39, which are new. No dependency was added.
+
+**Security review,** two rounds by one agent that only read and ran things. Nothing of high severity, and no way past the list of files, the policy
+or the checks of `Host` and `Origin`. Fixed after the first round: npm would run an install script that downloads CUDA on Linux (the READMEs
+ask for `--ignore-scripts` now); a scan that was halted for an hour could lose its journal (now a week); one directory that cannot be removed
+stopped the cleanup of the others; notices of code inside of Cytoscape.js were missing; `mcp` no longer stopped in an orderly way when its
+stdout was closed. After the second: `serve` ended with 0 if nobody could read its address (it goes on now), `mcp --help` crashed into a
+closed pipe, and three sentences in `README.md`.
+
+**Weak spots**
+
+- An installation takes about 500 MB. The ONNX runtime comes for three systems and for browsers, and search by meaning needs only one of them.
+- The fixes after the second round were seen by nobody else. They are small, and each has a test, apart from the sentences.
+- Whoever forgets `--ignore-scripts` gets an error from pnpm at the end of an installation that works all the same, and from npm on Linux a
+  download of CUDA. The first was seen here, the second is what its script says.
+- Several scans that clean up in the same moment can log harmless `EPERM` lines on Windows.
+- The dependencies of the package are pinned, those of the dependencies are not: an installation can get newer ones than the tests had.
+- The page has no hashes in its names. It relies on `no-store`, and on nobody putting a cache in between.
+- Whether the policy of the page in `vite preview` and in `serve --ui` is the same is given by the code, not by a test.
+- The speed of the search was measured with random vectors, and with code from `node_modules` instead of a real monorepo.
+- An old MCP configuration that names `packages/mcp/src/stdio.ts` ends at once with 0 and says nothing.
+
+**Not verified:** the name `repo-intelligence` was not looked up in the registry of npm, and nothing was published. The workflow, with its new step,
+has still never run. The package on macOS. A real MCP client, such as Claude Code, with the installed command, also on Windows, where `repo-intel` is a
+`.cmd` file. A download of the model by the installed package: it was tried with the model that is in the cache.
+
 ## What the planning phase found
 
 Tried with throwaway repositories outside of this one, `oxc-resolver` 11.25.1 and a local named pipe. What M0 settled is left
@@ -203,39 +262,23 @@ out; the numbers are those of Checkpoint 0.
 
 1. Links to the outside were followed before they were refused. Settled in M1.
 2. **The TypeScript 7 that is installed can build the packages:** `tsc` with `rewriteRelativeImportExtensions` emitted
-   core without an error, so no build tool is needed. The other packages need an explicit `rootDir`. Not rewritten are
-   `new URL("child.ts")` in `scan/isolated.ts` and the import of `../package.json` in mcp and server. Careful: with a
+   core without an error, so no build tool is needed. Used in M3. The other packages need an explicit `rootDir`. Careful: with a
    wrong `rootDir`, `tsc` wrote its output next to the sources, in spite of `--outDir`. It happened in this phase, and
    those 104 files were removed.
 3. More can be checked on this machine than assumed. Used in M2.
 4. **CI cannot run yet:** the repository has no remote, and `actionlint` is not installed.
-5. **There is no `LICENSE` file,** which matters before anything is published.
+5. There was no `LICENSE` file. Settled in M3.
 
 ## Milestones
 
-| Milestone                       | Goal                                                          | Done when                                                                                                         |
-| ------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| **M0** Close 7D-1 (done)        | The findings on 7D-1, small debts                             | 0 visits to the pipe for all dotted specifiers; no file outside; docs true                                        |
-| **M1** Links, port (done)       | No link of a repository leads to the outside, not even a look | 0 visits for every link scenario, or the rest is listed in ADR 11; scans at most 15 % slower                      |
-| **M2** CI, browsers (done)      | What was never run is run                                     | Signals pass on Linux; the page works in three browsers; the workflow is ready                                    |
-| **M3** One program, and a build | `repo-intel serve --ui` and `mcp`, installable                | The packed tarball works in an empty directory: index, search, serve, mcp                                         |
-| **M4** Features                 | `jsconfig`, CommonJS, k-hop, watch, git diff, configuration   | Each feature has tests and a run on a real repository                                                             |
-| **M5** Acceptance               | Everything together                                           | All scenarios (CLI, HTTP, MCP, browser) pass on Windows and Linux; what is not verified is listed for the release |
-
-### M3: one program, and a build
-
-- **Files:** `cli/src/{args,run}.ts`, `cli/src/commands/`, `server/src/{app,security,serve}.ts`, a build script,
-  `THIRD_PARTY_NOTICES`, ADR 1, 32, 33 and 34.
-- **Work:** `serve` and `mcp` as commands, loaded only when used, so that `search` starts as fast as today. `--ui` serves
-  the files of the built page from a fixed list, not from a path in the request, with a policy of its own; the API keeps
-  `default-src 'none'`. The build is `tsc` plus the page of Vite, into one package. The license of `elkjs` and a link
-  to its source go along.
-- **Also here, because they concern a program that runs for long:** the synchronous search (measure 20 parallel requests,
-  then decide); left over `repo-intel-scan-*` directories; what `index` says about the time that embeddings will take.
-- **Evidence:** `pnpm pack`, installed into an empty directory outside of the repository; the tests of `Host` and `Origin`
-  also for the page; the browser tests of M2 against `serve --ui`.
-- **Risks:** Node does not strip types in `node_modules`, so a forgotten `.ts` shows only after the installation.
-- **Agents:** one fresh security review.
+| Milestone                  | Goal                                                          | Done when                                                                                                         |
+| -------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **M0** Close 7D-1 (done)   | The findings on 7D-1, small debts                             | 0 visits to the pipe for all dotted specifiers; no file outside; docs true                                        |
+| **M1** Links, port (done)  | No link of a repository leads to the outside, not even a look | 0 visits for every link scenario, or the rest is listed in ADR 11; scans at most 15 % slower                      |
+| **M2** CI, browsers (done) | What was never run is run                                     | Signals pass on Linux; the page works in three browsers; the workflow is ready                                    |
+| **M3** One program (done)  | `repo-intel serve --ui` and `mcp`, installable                | The packed tarball works in an empty directory: index, search, serve, mcp                                         |
+| **M4** Features            | `jsconfig`, CommonJS, k-hop, watch, git diff, configuration   | Each feature has tests and a run on a real repository                                                             |
+| **M5** Acceptance          | Everything together                                           | All scenarios (CLI, HTTP, MCP, browser) pass on Windows and Linux; what is not verified is listed for the release |
 
 ### M4: features
 
@@ -266,6 +309,7 @@ command on. No agents otherwise.
 | `MAX_FILE_BYTES`     | Stays at 2 MiB. No finding speaks against it, and the 60 s limit for a file is tuned to it |
 | `MAX_RESOURCE_CHARS` | Stays at 1,000,000 on purpose                                                              |
 | Dependencies         | `playwright` 1.63.0 since M2. Nothing else                                                 |
+| Our own              | 0.1.0, in `core/src/version.ts`                                                            |
 
 ## Where things can be checked
 
@@ -274,16 +318,16 @@ command on. No agents otherwise.
 | All checks; pipes and links; CLI, HTTP and MCP as processes | `SIGINT`, `SIGTERM`, exit codes        | macOS                                          |
 | Chromium, Edge, Firefox and Playwright's WebKit             | File names that differ only in case    | Safari itself; the workflow file               |
 | `explain_with_llm` against a local server                   | `\` as an ordinary character of a name | A real language model, with a key of the owner |
-| The package, installed from its tarball                     | The package on Linux                   | A screen reader                                |
+| The package, installed from its tarball                     | The package, installed on Linux        | A screen reader                                |
 
 ## Decisions of the owner
 
-| Needed    | Question                                                                    | Recommendation                                            |
-| --------- | --------------------------------------------------------------------------- | --------------------------------------------------------- |
-| any time  | May `ast/resolve.ts` be changed for the wrong target on Linux (see M2)?     | Yes, together with M4a, which touches it anyway           |
-| any time  | Will there be a GitHub remote?                                              | Without one, the workflow and macOS stay untested         |
-| before M3 | One published package or several? Its name, and the license of the project? | One package; name and license are for the owner to choose |
-| before M4 | Which features first, and are all six wanted?                               | M4a, then M4b                                             |
+| Needed    | Question                                                                | Recommendation                                     |
+| --------- | ----------------------------------------------------------------------- | -------------------------------------------------- |
+| any time  | May `ast/resolve.ts` be changed for the wrong target on Linux (see M2)? | Yes, together with M4a, which touches it anyway    |
+| any time  | Will there be a GitHub remote?                                          | Without one, the workflow and macOS stay untested  |
+| any time  | Is the package to be published, and is its name free?                   | Look it up first; then take out `private`, by hand |
+| before M4 | Which features first, and are all six wanted?                           | M4a, then M4b                                      |
 
 ## Open risks
 

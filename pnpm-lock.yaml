@@ -26,6 +26,12 @@ importers:
       '@repo-intel/core':
         specifier: workspace:*
         version: link:../core
+      '@repo-intel/mcp':
+        specifier: workspace:*
+        version: link:../mcp
+      '@repo-intel/server':
+        specifier: workspace:*
+        version: link:../server
 
   packages/core:
     dependencies:

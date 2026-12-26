@@ -43,7 +43,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
-      - run: pnpm build
+      # Builds the page and the package, and runs what a user would install.
+      - run: pnpm test:package
 
   browsers:
     name: Web UI in Chromium, Firefox and WebKit

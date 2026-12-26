@@ -18,6 +18,7 @@ import {
 
 import {
   buildIndex,
+  CLI,
   copyFixture,
   createFakeEmbedder,
   createTempDirectory,
@@ -27,14 +28,17 @@ import {
 import { SIGNAL_TEST, waitUntil } from "../../core/test/processes.ts";
 import { copyIndexedFixture, PROTOCOLS } from "./helpers.ts";
 
-const STDIO = join(import.meta.dirname, "../src/stdio.ts");
 /** Writes with console.log() while the server runs, as a careless library would. */
 const NOISE = `data:text/javascript,setInterval(() => console.log("noise"), 20).unref()`;
 
 function start(...args: string[]) {
-  const child = spawn(process.execPath, ["--import", GUARD, "--import", NOISE, STDIO, ...args], {
-    stdio: "pipe",
-  });
+  const child = spawn(
+    process.execPath,
+    ["--import", GUARD, "--import", NOISE, CLI, "mcp", ...args],
+    {
+      stdio: "pipe",
+    },
+  );
   const exited = new Promise<number | null>((resolve) => child.once("close", resolve));
   return { child, exited, stdout: text(child.stdout), stderr: text(child.stderr) };
 }
@@ -81,6 +85,21 @@ test("stdout holds the protocol alone, and the end of stdin ends the process", a
   assert.doesNotMatch(log, /GUARD/);
 });
 
+test("a client that closes only its end of stdout ends the process as well", async (t) => {
+  const repo = copyIndexedFixture(t);
+  const child = spawn(process.execPath, [CLI, "mcp", "--repo", repo, "--no-vectors"]);
+  t.after(() => child.kill("SIGKILL"));
+  const exited = once(child, "exit");
+  const stderr = text(child.stderr);
+  await once(child.stderr, "readable");
+  child.stdout.destroy();
+  child.stdin.on("error", () => {});
+  child.stdin.write(`${JSON.stringify({ jsonrpc: JSONRPC_VERSION, id: 1, method: "ping" })}\n`);
+  assert.deepEqual(await exited, [0, null]);
+  // It has noticed, and did not just end.
+  assert.match(await stderr, /^MCP error: /m);
+});
+
 test("clients of both protocols can start it", async (t) => {
   const repo = copyIndexedFixture(t);
   await Promise.all(
@@ -88,7 +107,7 @@ test("clients of both protocols can start it", async (t) => {
       const client = new Client({ name: "test", version: "1" }, { versionNegotiation: { mode } });
       const transport = new StdioClientTransport({
         command: process.execPath,
-        args: ["--import", GUARD, STDIO, "--repo", repo],
+        args: ["--import", GUARD, CLI, "mcp", "--repo", repo],
         stderr: "ignore",
       });
       await client.connect(transport);
@@ -122,7 +141,7 @@ test("says why it cannot start, on stderr, and does not create an index", async 
   ]);
   const help = start("--help");
   assert.equal(await help.exited, 0);
-  assert.match(await help.stdout, /^Usage: repo-intel-mcp \[options\]$/m);
+  assert.match(await help.stdout, /^Usage: repo-intel mcp \[options\]$/m);
   assert.doesNotMatch(await help.stderr, /Usage/);
   assert.equal(existsSync(join(repo, ".repo-intel")), false);
 });
@@ -166,7 +185,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     }
 
     const stuck = `data:text/javascript,${encodeURIComponent(STUCK)}`;
-    const args = ["--import", stuck, STDIO, "--repo", repo, "--cache-dir", cacheDir];
+    const args = ["--import", stuck, CLI, "mcp", "--repo", repo, "--cache-dir", cacheDir];
     const child = spawn(process.execPath, args, { stdio: "pipe" });
     t.after(() => child.kill("SIGKILL"));
     const exited = once(child, "exit");

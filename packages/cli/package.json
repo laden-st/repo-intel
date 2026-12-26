@@ -15,7 +15,9 @@
     "test": "node --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@repo-intel/core": "workspace:*"
+    "@repo-intel/core": "workspace:*",
+    "@repo-intel/mcp": "workspace:*",
+    "@repo-intel/server": "workspace:*"
   },
   "engines": {
     "node": ">=26.15.1"

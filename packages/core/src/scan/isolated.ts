@@ -1,9 +1,7 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
+import { extname, join } from "node:path";
 import { text } from "node:stream/consumers";
-import { fileURLToPath } from "node:url";
 
 import { createCoreIndexer } from "../ast/indexer.ts";
 import { ScanResultSchema, type ScanResult } from "../contracts.ts";
@@ -12,8 +10,10 @@ import type { RepoRoot } from "../fs/paths.ts";
 import { recordUnparsable } from "../fs/scan.ts";
 import type { ScanJob, ScanReport } from "./child.ts";
 import { getJournalSize, readJournal, type JournalEntry } from "./journal.ts";
+import { createScanDirectory } from "./temporary.ts";
 
-const CHILD = fileURLToPath(new URL("child.ts", import.meta.url));
+/** Next to this file, and like it either the source or what the build has made of it. */
+const CHILD = join(import.meta.dirname, `child${extname(import.meta.filename)}`);
 const CRASH_MESSAGE = "Parser crashed (native stack overflow or fatal error)";
 const TIMEOUT_MESSAGE = "Indexing timed out (no result within the time limit)";
 
@@ -93,7 +93,7 @@ export async function scanIsolated({
   child = CHILD,
 }: IsolatedScanOptions): Promise<{ result: ScanResult; restarts: number }> {
   const startedAt = performance.now();
-  const directory = mkdtempSync(join(tmpdir(), "repo-intel-scan-"));
+  const directory = createScanDirectory(log);
   const time = { fileTimeoutMs, idleTimeoutMs, pollIntervalMs };
   /** Files that an earlier process worked on, by path. */
   const earlier = new Map<string, JournalEntry>();

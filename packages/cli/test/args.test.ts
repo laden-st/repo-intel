@@ -124,6 +124,7 @@ test("every command has help, on stdout", async () => {
   }
   for (const topic of ["search", undefined] as const) assert.match(getHelp(topic), /after "--"/);
   assert.doesNotMatch(getHelp("status"), /after "--"/, "it takes no arguments");
+  assert.match(getHelp(undefined), /\n {2}serve .*\n {2}mcp /);
   await inParallel([["--help"], ["-h"], ["search", "-h"]], async (args) => {
     const { code, stdout, stderr } = await runCli(...args);
     assert.deepEqual([code, stderr], [0, ""]);

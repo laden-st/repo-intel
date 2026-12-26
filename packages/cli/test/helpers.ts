@@ -1,9 +1,6 @@
 import { execFile } from "node:child_process";
-import { join } from "node:path";
 
-import { GUARD } from "../../core/test/helpers.ts";
-
-const CLI = join(import.meta.dirname, "../src/index.ts");
+import { CLI, GUARD } from "../../core/test/helpers.ts";
 
 export interface CliResult {
   code: number;

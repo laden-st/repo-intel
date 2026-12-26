@@ -6,7 +6,7 @@ const LOOPBACK_NAMES = ["127.0.0.1", "localhost", "[::1]"];
 const HTTP_PORT = 80;
 
 /**
- * Passes `/api` on to `repo-intel-server`, so that the page needs no CORS and the server keeps its rules.
+ * Passes `/api` on to `repo-intel serve`, so that the page needs no CORS and the server keeps its rules.
  *
  * The server only answers to its own name in `Host`, and refuses an `Origin` that it does not know. A
  * browser sends the origin of the page with every `POST`. So a request from this very page gets the name of

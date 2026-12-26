@@ -4,9 +4,10 @@ Local, offline-first index of a TypeScript/JavaScript repository, meant to answe
 its code from a CLI, an MCP server and a web UI.
 
 **Status:** the `repo-intel` command line scans a repository, answers questions about its imports, exports
-and symbols, and searches the code by text and, if wanted, by meaning. `repo-intel-mcp` and
-`repo-intel-server` answer the same questions for MCP clients and over HTTP. All of them are built on
-`@repo-intel/core`. The web UI shows the import graph and searches in a browser, through the HTTP server.
+and symbols, and searches the code by text and, if wanted, by meaning. `repo-intel mcp` and
+`repo-intel serve` answer the same questions for MCP clients and over HTTP. With `--ui`, the latter also serves the web UI, which
+shows the import graph and searches in a browser. All of it is built on `@repo-intel/core`, and can be installed as one
+package. It is not published yet.
 
 ## Setup
 
@@ -18,19 +19,20 @@ node -v          # must print v26.15.1 or newer; with nvm: nvm use 26.15.1
 pnpm install
 ```
 
-Only the web UI has a build step. Node runs all other `.ts` files directly.
+Only the web UI has to be built before it can be used, with `pnpm build`. Node runs all other `.ts` files directly.
 
-| Command          | What it does                                                             |
-| ---------------- | ------------------------------------------------------------------------ |
-| `pnpm typecheck` | Type-checks every package and the fixture with `tsc`                     |
-| `pnpm lint`      | `oxlint`, then `oxfmt --check`                                           |
-| `pnpm format`    | Formats in place with `oxfmt`                                            |
-| `pnpm test`      | Runs `node --test` in every package; temporary files go to the OS tmpdir |
-| `pnpm build`     | Builds the web UI into `packages/web/dist`                               |
-| `pnpm e2e`       | Builds the web UI and tests it in Chromium, Firefox and WebKit           |
+| Command             | What it does                                                                                       |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| `pnpm typecheck`    | Type-checks every package and the fixture with `tsc`                                               |
+| `pnpm lint`         | `oxlint`, then `oxfmt --check`                                                                     |
+| `pnpm format`       | Formats in place with `oxfmt`                                                                      |
+| `pnpm test`         | Runs `node --test` in every package; temporary files go to the OS tmpdir                           |
+| `pnpm build`        | Builds the web UI into `packages/web/dist`, and the package that can be installed into `dist/npm`  |
+| `pnpm e2e`          | Builds the web UI and tests it in Chromium, Firefox and WebKit, served by `serve --ui` and by Vite |
+| `pnpm test:package` | Builds the package, installs it into an empty directory and runs it there                          |
 
-The tests use no network, only `127.0.0.1`. One test runs the real embedding model and is skipped unless asked for; it
-downloads about 23 MB on first use, to `~/.cache/repo-intel/models` or to `REPO_INTEL_MODEL_CACHE`:
+The tests use no network, only `127.0.0.1`; `pnpm test:package` asks the registry for what pnpm has not stored yet. One test
+runs the real embedding model and is skipped unless asked for; it downloads about 23 MB on first use, to `~/.cache/repo-intel/models` or to `REPO_INTEL_MODEL_CACHE`:
 
 ```sh
 REPO_INTEL_REAL_EMBEDDINGS=1 pnpm test                  # PowerShell: $env:REPO_INTEL_REAL_EMBEDDINGS = "1"
@@ -47,12 +49,26 @@ followed out of a repository is checked with a named pipe on Windows, and on Lin
 installed; there is no such check for macOS. `.github/workflows/ci.yml` runs the checks on Linux, Windows and
 macOS, and the browsers on Linux.
 
+### Installing it
+
+```sh
+pnpm build
+cd dist/npm && pnpm pack                                        # repo-intelligence-0.1.0.tgz
+npm install --global --ignore-scripts <path to the .tgz>        # then: repo-intel --help
+```
+
+The package is called `repo-intelligence` and the command `repo-intel`. An installation takes about 500 MB, most of it for the
+runtime of the embedding model. Two dependencies have install scripts that are not needed, hence `--ignore-scripts`: on Linux, one of
+them would download libraries for graphics cards, and pnpm reports both as an error.
+
 ## Command line
 
 ```sh
 node packages/cli/src/index.ts index --repo <path>              # scan, then embed what is new
 node packages/cli/src/index.ts search "user name" --repo <path>
 ```
+
+This is the same as `repo-intel <command>` of an installed package.
 
 From the root of this repository, `pnpm --silent repo-intel <command>` is the same. With
 `pnpm --filter @repo-intel/cli start <command>`, relative paths start at `packages/cli`, so give `--repo` as an
@@ -69,28 +85,34 @@ absolute path.
 | `impact <path>`                    | Every file that a change can affect. `--depth <n>`, `--no-type-only`                                                  |
 | `export <path> <name>`             | The declaration behind an export                                                                                      |
 | `cite <citation>`                  | Checks `src/a.ts:10-20`                                                                                               |
+| `serve`                            | The [HTTP server](#http-server), with `--ui` also the [web UI](#web-ui)                                               |
+| `mcp`                              | The [MCP server](#mcp-server) for a client that starts it                                                             |
 
-Every command takes `--repo <path>` (default: the current directory), `--db <path>`, `--json` and `--help`. A
+`serve` and `mcp` run until they are stopped and have options of their own. Every other command takes `--repo <path>` (default: the current directory), `--db <path>`, `--json` and `--help`. A
 `<path>` is relative to the repository, and one that leads out of it or to a secret is refused. An argument that
 starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
 
 - **The index** is `<repo>/.repo-intel/index.db`, with a `.gitignore` next to it. It holds the source code of the
-  repository. Only `index` creates or changes it; the other commands fail if it is missing.
+  repository. Only `index` creates it, and only `index` and a reindex through `serve` change it; everything else
+  fails if it is missing.
 - **The model** is about 23 MB. `index` downloads it from huggingface.co on first use, unless `--no-vectors` or
   `--offline` is given, and keeps it in `~/.cache/repo-intel/models` or `--cache-dir`. `search` needs it only if the
-  index has embeddings. If it cannot be had, the index is complete all the same, and the reason is in `stderr` and in
-  `embedError`. With `--no-vectors`, no command uses the network.
+  index has embeddings, and downloads it too if it is gone. If it cannot be had, the index is complete all the same, and
+  the reason is in `stderr` and in `embedError`. With `--no-vectors`, nothing is downloaded; what `explain_with_llm` sends is
+  decided by its key and by `--offline` (see [MCP server](#mcp-server)). If embedding takes longer than 5 s, `index` says how
+  long the rest will take. It can be stopped, and goes on the next time.
 - **Output:** `stdout` holds the result alone, with `--json` as one document that matches a schema in
   `contracts.ts`. Progress and errors go to `stderr`; after an error, `stdout` is empty.
 - **Exit codes:** 0 done, also if files could not be parsed or embedded; 1 failed, or the citation is not valid;
-  2 wrong usage; 130 interrupted. After Ctrl+C, what was finished is kept, and the next `index` goes on from there.
+  2 wrong usage; 130 interrupted. After Ctrl+C, what was finished is kept, and the next `index` goes on from there. A second
+  Ctrl+C does not wait. It can leave a small `repo-intel-scan-*` directory in the temporary directory, which an `index` after a week or more removes.
 - **Files that crash the parser** or take longer than 60 s cost one restart of the scan. They are listed as
   `Parser crashed` or `Indexing timed out` and left alone until they change. After 50 crashes or 5 timeouts in one run,
   `index` stops with 1; run it again to go on. It also stops with 1 if the scan makes no progress for 60 s between files.
 
 ## MCP server
 
-An MCP client such as Claude Code or an editor starts `repo-intel-mcp` and talks to it over stdin and stdout.
+An MCP client such as Claude Code or an editor starts `repo-intel mcp` and talks to it over stdin and stdout.
 The index has to exist already; the server never creates or changes it. A client is typically configured like
 this:
 
@@ -99,11 +121,13 @@ this:
   "mcpServers": {
     "repo-intel": {
       "command": "node",
-      "args": ["<path to this repository>/packages/mcp/src/stdio.ts", "--repo", "<path>"]
+      "args": ["<path to this repository>/packages/cli/src/index.ts", "mcp", "--repo", "<path>"]
     }
   }
 }
 ```
+
+With an installed package, `"command": "repo-intel"` and `"args": ["mcp", "--repo", "<path>"]` do the same.
 
 | Tool                 | What it does                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -133,15 +157,16 @@ A resource over 1,000,000 characters is refused.
 ## HTTP server
 
 ```sh
-node packages/server/src/index.ts --repo <path>                 # http://127.0.0.1:4783
+node packages/cli/src/index.ts serve --repo <path>              # http://127.0.0.1:4783
 ```
 
-It takes the options of the MCP server and `--port <n>` (0 for any free port). It prints its address to `stdout` and
+It takes the options of the MCP server, `--port <n>` (0 for any free port) and `--ui` for the [web UI](#web-ui). It prints its address to `stdout` and
 stops on Ctrl+C, also in the middle of a reindex, of which the finished part is kept. A second Ctrl+C does not wait
 for anything (exit code 130). The index has to exist already.
 
 | Route                         | Answer                                                                                         |
 | ----------------------------- | ---------------------------------------------------------------------------------------------- |
+| `/`, `/icon.svg`, `/assets/…` | Only with `--ui`: the page and its four files, from a fixed list                               |
 | `/mcp`                        | The MCP server, over Streamable HTTP without sessions                                          |
 | `GET /api/health`             | `{ "ok": true, "version": "…" }`                                                               |
 | `GET /api/status`             | What the index holds                                                                           |
@@ -168,20 +193,29 @@ The server is for programs on this machine only, and any of them can use it: the
   that point their own domain to this machine (DNS rebinding).
 - A request with an `Origin` header, which browsers send, is refused unless the origin is the server itself or was
   allowed with `--cors-origin http://localhost:5173`. Only origins on this machine can be allowed.
+- These rules hold for the page of `--ui` as well. It is the only answer that a browser may run scripts for, and only those of
+  this server.
 
 ## Web UI
 
-It needs the HTTP server, and an index that exists already:
+It needs an index that exists already, and in this repository `pnpm build` once:
 
 ```sh
-node packages/server/src/index.ts --repo <path>                 # http://127.0.0.1:4783
+node packages/cli/src/index.ts serve --ui --repo <path>         # http://127.0.0.1:4783
+```
+
+The page has to be opened as `127.0.0.1` or `localhost`; under any other address the server refuses its requests, as it does
+those of other websites. It loads nothing from other hosts.
+
+To work on the page itself, run `serve` in one terminal and Vite in another:
+
+```sh
 pnpm --filter @repo-intel/web dev                               # http://127.0.0.1:5173
 ```
 
-`pnpm build` and `pnpm --filter @repo-intel/web preview` show the built page on port 4173. Both pass `/api` on to
+`pnpm --filter @repo-intel/web preview` shows the built page on port 4173. Both pass `/api` on to
 `http://127.0.0.1:4783`, or to the address in the environment variable `VITE_API_TARGET`. The server needs no
-`--cors-origin` for that. The page has to be opened as `127.0.0.1` or `localhost` with its own port; under any other
-address the server refuses its requests, as it does those of other websites. The page loads nothing from other hosts.
+`--cors-origin` for that.
 
 | View         | What it shows                                                                                           |
 | ------------ | ------------------------------------------------------------------------------------------------------- |
@@ -200,93 +234,101 @@ address the server refuses its requests, as it does those of other websites. The
 
 ## Repository map
 
-| Path                                      | Contents                                                                                  |
-| ----------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `packages/cli/src/index.ts`               | Entry point of the `repo-intel` command                                                   |
-| `packages/cli/src/run.ts`                 | Runs a command; exit codes                                                                |
-| `packages/cli/src/args.ts`                | Commands, options and help, read with `parseArgs`                                         |
-| `packages/cli/src/commands/`              | `index`, `search`, and the commands that only read (`query.ts`)                           |
-| `packages/cli/src/interrupt.ts`           | Turns Ctrl+C into an abort                                                                |
-| `packages/cli/src/output.ts`              | JSON and text output without control characters                                           |
-| `packages/cli/test/`                      | Tests that run the command as a process, without network, and send it signals             |
-| `packages/mcp/src/index.ts`               | Public API of `@repo-intel/mcp`                                                           |
-| `packages/mcp/src/stdio.ts`               | Entry point of `repo-intel-mcp`                                                           |
-| `packages/mcp/src/server.ts`              | `createRepoIntelMcpServer()`: tools and resources, for any transport                      |
-| `packages/mcp/src/context.ts`             | `openContext()`: what all requests share; `searchIndex()`                                 |
-| `packages/mcp/src/explain.ts`             | `explain_with_llm`: chooses the code, builds the prompt, checks the citations             |
-| `packages/mcp/src/llm.ts`                 | Settings of the language model, and the request to it                                     |
-| `packages/mcp/src/errors.ts`              | Which errors a client may see                                                             |
-| `packages/mcp/src/options.ts`             | Command line options of both servers                                                      |
-| `packages/mcp/test/`                      | Tests with a real MCP client, and with a language model service on `127.0.0.1`            |
-| `packages/server/src/index.ts`            | Entry point of `repo-intel-server`                                                        |
-| `packages/server/src/args.ts`             | Its options and help                                                                      |
-| `packages/server/src/serve.ts`            | `startServer()`: listens on `127.0.0.1`, stops in an orderly way                          |
-| `packages/server/src/app.ts`              | `createApp()`: the routes and the MCP endpoint                                            |
-| `packages/server/src/security.ts`         | `Host` and `Origin` checks, CORS, headers                                                 |
-| `packages/server/src/errors.ts`           | Errors as JSON with a status                                                              |
-| `packages/server/test/`                   | Tests over real HTTP requests on `127.0.0.1`, and with signals                            |
-| `packages/web/src/app.tsx`                | The page: header, views, the selected file                                                |
-| `packages/web/src/api.ts`                 | Client of the HTTP API; checks every answer with its schema                               |
-| `packages/web/src/load.ts`                | Requests in a memo, aborted when they are out of date                                     |
-| `packages/web/src/elk.ts`                 | Runs ELK in a Web Worker                                                                  |
-| `packages/web/src/styles.css`             | Tailwind, and the colors of the page and the graph                                        |
-| `packages/web/src/components/`            | The views; `graph-canvas.tsx` is the only one that knows Cytoscape.js                     |
-| `packages/web/src/lib/`                   | Functions without DOM: filter, elements, marks, choice of the layout, errors              |
-| `packages/web/proxy.ts`                   | Passes `/api` on without weakening the checks of the server                               |
-| `packages/web/vite.config.ts`             | Vite, and the Content-Security-Policy of the built page                                   |
-| `packages/web/test/`                      | Tests of `lib/`, the client, the proxy and the rules for the sources                      |
-| `packages/web/e2e/`                       | What a user does (`scenarios.ts`), in each of three browsers                              |
-| `packages/core/src/index.ts`              | Public API of `@repo-intel/core`                                                          |
-| `packages/core/src/contracts.ts`          | Zod schemas and types of every public output; also `@repo-intel/core/contracts`           |
-| `packages/core/src/db/open.ts`            | `openDatabase()`: pragmas, `sqlite-vec`, migrations                                       |
-| `packages/core/src/db/location.ts`        | `locateIndex()`, `openExistingIndex()`                                                    |
-| `packages/core/src/db/reader.ts`          | `openIndexReader()`: a connection for programs that run for long                          |
-| `packages/core/src/db/sqlite.ts`          | The only import of `node:sqlite`                                                          |
-| `packages/core/src/db/migrations.ts`      | Schema, versioned with `PRAGMA user_version`                                              |
-| `packages/core/src/db/files.ts`           | Queries on the `files` table                                                              |
-| `packages/core/src/db/code.ts`            | Writes `symbols`, `imports` and `exports`                                                 |
-| `packages/core/src/db/chunks.ts`          | Writes `chunks` and `chunks_fts`; pending and finished embeddings                         |
-| `packages/core/src/db/state.ts`           | Reads and writes `index_state`                                                            |
-| `packages/core/src/db/status.ts`          | `getIndexStatus()`                                                                        |
-| `packages/core/src/db/limits.ts`          | `assertLimit()`: checks a limit before SQLite gets it                                     |
-| `packages/core/src/db/transaction.ts`     | `withTransaction()`, `withSnapshot()`, and batches of small units of work                 |
-| `packages/core/src/db/vector.ts`          | Loads `sqlite-vec`; creates, resets and cleans up `chunks_vec`                            |
-| `packages/core/src/fs/paths.ts`           | `openRepoRoot()`, `resolveInRepo()`, `followLinks()`: confinement of every path input     |
-| `packages/core/src/fs/policy.ts`          | What is never indexed: names, binary, minified, private keys, size; languages             |
-| `packages/core/src/fs/walk.ts`            | Directory walk with nested `.gitignore` support                                           |
-| `packages/core/src/fs/scan.ts`            | `scanRepo()`: finds what changed and hands it to the indexer; `recordUnparsable()`        |
-| `packages/core/src/scan/update.ts`        | `updateIndex()`: scan, then embed; for the command line and the HTTP server               |
-| `packages/core/src/scan/isolated.ts`      | `scanIsolated()`: scans in a child process, goes on after a crash or a timeout            |
-| `packages/core/src/scan/child.ts`         | The child process                                                                         |
-| `packages/core/src/scan/journal.ts`       | The note of what the child works on, and its heartbeat                                    |
-| `packages/core/src/terminal.ts`           | `escapeControls()`, for text from a repository; also `@repo-intel/core/terminal`          |
-| `packages/core/src/ast/indexer.ts`        | `createCoreIndexer()`, `INDEXER_VERSION`, repeated import resolution                      |
-| `packages/core/src/ast/parse.ts`          | `parseFile()`: runs `oxc-parser` on one file                                              |
-| `packages/core/src/ast/symbols.ts`        | Declarations with their range, signature and JSDoc                                        |
-| `packages/core/src/ast/modules.ts`        | Imports and exports in every syntactic form                                               |
-| `packages/core/src/ast/lines.ts`          | Converts offsets into lines and columns                                                   |
-| `packages/core/src/ast/resolve.ts`        | Import specifier → repository path, confined to the root                                  |
-| `packages/core/src/ast/lookups.ts`        | Whether `oxc-resolver` may look for a path without following a link to the outside        |
-| `packages/core/src/ast/workspace.ts`      | Finds the packages of a monorepo and decides which imports mean them                      |
-| `packages/core/src/ast/package-entry.ts`  | `exports` and `main` of a `package.json` → the source behind an import                    |
-| `packages/core/src/graph/dependencies.ts` | Dependencies, dependents, graph, impact radius                                            |
-| `packages/core/src/graph/cycles.ts`       | `findImportCycles()`                                                                      |
-| `packages/core/src/graph/exports.ts`      | `resolveExportChain()`: from a barrel to the declaration                                  |
-| `packages/core/src/graph/symbols.ts`      | `findSymbols()`: by name or prefix                                                        |
-| `packages/core/src/search/chunk.ts`       | `chunkFile()`: cuts a file into pieces for search                                         |
-| `packages/core/src/search/terms.ts`       | Splits identifiers; turns any query into a safe FTS5 expression                           |
-| `packages/core/src/search/embedder.ts`    | `Embedder`; `createTransformersEmbedder()` and `createLazyEmbedder()` for the real model  |
-| `packages/core/src/search/embed.ts`       | `embedPendingChunks()`                                                                    |
-| `packages/core/src/search/search.ts`      | `searchCode()`, `searchCodeHybrid()`                                                      |
-| `packages/core/src/search/citation.ts`    | `validateCitation()`                                                                      |
-| `packages/core/src/search/excerpts.ts`    | `getExcerpts()`, `getFileExcerpts()`: whole pieces of code from the index                 |
-| `packages/core/test/`                     | Tests; `helpers.ts` copies the fixture, `guard.ts` forbids the network to a process       |
-| `packages/core/test/processes.ts`         | Starts programs for tests that send signals                                               |
-| `packages/core/test/link-cases.ts`        | Links that lead outside, for the tests with the pipe and with `strace`                    |
-| `fixtures/sample-ts-repo/`                | Small project full of traps, described in its [README](fixtures/sample-ts-repo/README.md) |
-| `.github/workflows/ci.yml`                | Checks on three systems, the browser tests and `pnpm audit`                               |
-| `docs/DECISIONS.md`                       | Architecture decision records                                                             |
-| `docs/PROGRESS.md`                        | What is done, what comes next, and what has not been checked                              |
+| Path                                      | Contents                                                                                                 |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `packages/cli/src/index.ts`               | Entry point of the `repo-intel` command                                                                  |
+| `packages/cli/src/run.ts`                 | Runs a command; exit codes                                                                               |
+| `packages/cli/src/args.ts`                | Commands, options and help, read with `parseArgs`                                                        |
+| `packages/cli/src/commands/`              | `index`, `search`, and the commands that only read (`query.ts`); `serve` and `mcp` are in their packages |
+| `packages/cli/src/interrupt.ts`           | Turns Ctrl+C into an abort                                                                               |
+| `packages/cli/src/output.ts`              | JSON and text output without control characters                                                          |
+| `packages/cli/test/`                      | Tests that run the command as a process, without network, and send it signals                            |
+| `packages/mcp/src/index.ts`               | Public API of `@repo-intel/mcp`                                                                          |
+| `packages/mcp/src/stdio.ts`               | `runMcp()`: the command `mcp`                                                                            |
+| `packages/mcp/src/server.ts`              | `createRepoIntelMcpServer()`: tools and resources, for any transport                                     |
+| `packages/mcp/src/context.ts`             | `openContext()`: what all requests share; `searchIndex()`                                                |
+| `packages/mcp/src/explain.ts`             | `explain_with_llm`: chooses the code, builds the prompt, checks the citations                            |
+| `packages/mcp/src/llm.ts`                 | Settings of the language model, and the request to it                                                    |
+| `packages/mcp/src/errors.ts`              | Which errors a client may see                                                                            |
+| `packages/mcp/src/options.ts`             | Command line options of both servers                                                                     |
+| `packages/mcp/test/`                      | Tests with a real MCP client, and with a language model service on `127.0.0.1`                           |
+| `packages/server/src/index.ts`            | Public API of `@repo-intel/server`                                                                       |
+| `packages/server/src/run.ts`              | `runServer()`: the command `serve`                                                                       |
+| `packages/server/src/ui.ts`               | The files and the Content-Security-Policy of the page, for `--ui`                                        |
+| `packages/server/src/args.ts`             | Its options and help                                                                                     |
+| `packages/server/src/serve.ts`            | `startServer()`: listens on `127.0.0.1`, stops in an orderly way                                         |
+| `packages/server/src/app.ts`              | `createApp()`: the routes and the MCP endpoint                                                           |
+| `packages/server/src/security.ts`         | `Host` and `Origin` checks, CORS, headers                                                                |
+| `packages/server/src/errors.ts`           | Errors as JSON with a status                                                                             |
+| `packages/server/test/`                   | Tests over real HTTP requests on `127.0.0.1`, and with signals                                           |
+| `packages/web/src/app.tsx`                | The page: header, views, the selected file                                                               |
+| `packages/web/src/api.ts`                 | Client of the HTTP API; checks every answer with its schema                                              |
+| `packages/web/src/load.ts`                | Requests in a memo, aborted when they are out of date                                                    |
+| `packages/web/src/elk.ts`                 | Runs ELK in a Web Worker                                                                                 |
+| `packages/web/src/styles.css`             | Tailwind, and the colors of the page and the graph                                                       |
+| `packages/web/src/components/`            | The views; `graph-canvas.tsx` is the only one that knows Cytoscape.js                                    |
+| `packages/web/src/lib/`                   | Functions without DOM: filter, elements, marks, choice of the layout, errors                             |
+| `packages/web/proxy.ts`                   | Passes `/api` on without weakening the checks of the server                                              |
+| `packages/web/vite.config.ts`             | Vite; names of the built files, their licenses, and the policy from `server/src/ui.ts`                   |
+| `packages/web/test/`                      | Tests of `lib/`, the client, the proxy and the rules for the sources                                     |
+| `packages/web/e2e/`                       | What a user does (`scenarios.ts`), in each of three browsers, with `serve --ui` and Vite                 |
+| `packages/core/src/index.ts`              | Public API of `@repo-intel/core`                                                                         |
+| `packages/core/src/contracts.ts`          | Zod schemas and types of every public output; also `@repo-intel/core/contracts`                          |
+| `packages/core/src/db/open.ts`            | `openDatabase()`: pragmas, `sqlite-vec`, migrations                                                      |
+| `packages/core/src/db/location.ts`        | `locateIndex()`, `openExistingIndex()`                                                                   |
+| `packages/core/src/db/reader.ts`          | `openIndexReader()`: a connection for programs that run for long                                         |
+| `packages/core/src/db/sqlite.ts`          | The only import of `node:sqlite`                                                                         |
+| `packages/core/src/db/migrations.ts`      | Schema, versioned with `PRAGMA user_version`                                                             |
+| `packages/core/src/db/files.ts`           | Queries on the `files` table                                                                             |
+| `packages/core/src/db/code.ts`            | Writes `symbols`, `imports` and `exports`                                                                |
+| `packages/core/src/db/chunks.ts`          | Writes `chunks` and `chunks_fts`; pending and finished embeddings                                        |
+| `packages/core/src/db/state.ts`           | Reads and writes `index_state`                                                                           |
+| `packages/core/src/db/status.ts`          | `getIndexStatus()`                                                                                       |
+| `packages/core/src/db/limits.ts`          | `assertLimit()`: checks a limit before SQLite gets it                                                    |
+| `packages/core/src/db/transaction.ts`     | `withTransaction()`, `withSnapshot()`, and batches of small units of work                                |
+| `packages/core/src/db/vector.ts`          | Loads `sqlite-vec`; creates, resets and cleans up `chunks_vec`                                           |
+| `packages/core/src/fs/paths.ts`           | `openRepoRoot()`, `resolveInRepo()`, `followLinks()`: confinement of every path input                    |
+| `packages/core/src/fs/policy.ts`          | What is never indexed: names, binary, minified, private keys, size; languages                            |
+| `packages/core/src/fs/walk.ts`            | Directory walk with nested `.gitignore` support                                                          |
+| `packages/core/src/fs/scan.ts`            | `scanRepo()`: finds what changed and hands it to the indexer; `recordUnparsable()`                       |
+| `packages/core/src/scan/update.ts`        | `updateIndex()`: scan, then embed; for the command line and the HTTP server                              |
+| `packages/core/src/scan/isolated.ts`      | `scanIsolated()`: scans in a child process, goes on after a crash or a timeout                           |
+| `packages/core/src/scan/child.ts`         | The child process                                                                                        |
+| `packages/core/src/scan/journal.ts`       | The note of what the child works on, and its heartbeat                                                   |
+| `packages/core/src/scan/temporary.ts`     | The directory for the journals; removes those of scans that were killed                                  |
+| `packages/core/src/version.ts`            | The version of the program, also of the published package                                                |
+| `packages/core/src/terminal.ts`           | `escapeControls()`, for text from a repository; also `@repo-intel/core/terminal`                         |
+| `packages/core/src/ast/indexer.ts`        | `createCoreIndexer()`, `INDEXER_VERSION`, repeated import resolution                                     |
+| `packages/core/src/ast/parse.ts`          | `parseFile()`: runs `oxc-parser` on one file                                                             |
+| `packages/core/src/ast/symbols.ts`        | Declarations with their range, signature and JSDoc                                                       |
+| `packages/core/src/ast/modules.ts`        | Imports and exports in every syntactic form                                                              |
+| `packages/core/src/ast/lines.ts`          | Converts offsets into lines and columns                                                                  |
+| `packages/core/src/ast/resolve.ts`        | Import specifier → repository path, confined to the root                                                 |
+| `packages/core/src/ast/lookups.ts`        | Whether `oxc-resolver` may look for a path without following a link to the outside                       |
+| `packages/core/src/ast/workspace.ts`      | Finds the packages of a monorepo and decides which imports mean them                                     |
+| `packages/core/src/ast/package-entry.ts`  | `exports` and `main` of a `package.json` → the source behind an import                                   |
+| `packages/core/src/graph/dependencies.ts` | Dependencies, dependents, graph, impact radius                                                           |
+| `packages/core/src/graph/cycles.ts`       | `findImportCycles()`                                                                                     |
+| `packages/core/src/graph/exports.ts`      | `resolveExportChain()`: from a barrel to the declaration                                                 |
+| `packages/core/src/graph/symbols.ts`      | `findSymbols()`: by name or prefix                                                                       |
+| `packages/core/src/search/chunk.ts`       | `chunkFile()`: cuts a file into pieces for search                                                        |
+| `packages/core/src/search/terms.ts`       | Splits identifiers; turns any query into a safe FTS5 expression                                          |
+| `packages/core/src/search/embedder.ts`    | `Embedder`; `createTransformersEmbedder()` and `createLazyEmbedder()` for the real model                 |
+| `packages/core/src/search/embed.ts`       | `embedPendingChunks()`                                                                                   |
+| `packages/core/src/search/search.ts`      | `searchCode()`, `searchCodeHybrid()`                                                                     |
+| `packages/core/src/search/citation.ts`    | `validateCitation()`                                                                                     |
+| `packages/core/src/search/excerpts.ts`    | `getExcerpts()`, `getFileExcerpts()`: whole pieces of code from the index                                |
+| `packages/core/test/`                     | Tests; `helpers.ts` copies the fixture, `guard.ts` forbids the network to a process                      |
+| `packages/core/test/processes.ts`         | Starts programs for tests that send signals                                                              |
+| `packages/core/test/link-cases.ts`        | Links that lead outside, for the tests with the pipe and with `strace`                                   |
+| `fixtures/sample-ts-repo/`                | Small project full of traps, described in its [README](fixtures/sample-ts-repo/README.md)                |
+| `packaging/build.ts`                      | Makes the package in `dist/npm`: JavaScript, the page, manifest and licenses                             |
+| `packaging/package.test.ts`               | Installs the package and runs it                                                                         |
+| `packaging/README.md`                     | The README of the package                                                                                |
+| `LICENSE`                                 | MIT. The licenses of what is in the page are in `THIRD_PARTY_NOTICES` of the package                     |
+| `.github/workflows/ci.yml`                | Checks on three systems, the package, the browser tests and `pnpm audit`                                 |
+| `docs/DECISIONS.md`                       | Architecture decision records                                                                            |
+| `docs/PROGRESS.md`                        | What is done, what comes next, and what has not been checked                                             |
 
 ## Using the core
 
@@ -431,7 +473,7 @@ if nothing is related, so a list of hits with `vector` only is a weak answer.
 
 Vectors are optional. Without `sqlite-vec`, an embedder or vectors of the same model, `searchCodeHybrid()`
 returns the text results and says why. On a Ryzen 5 3550H the model takes about 75 ms per chunk, and this
-repository has about 500 chunks. `embedPendingChunks()` can be aborted with a `signal` and continued later.
+repository has about 1,750 chunks. `embedPendingChunks()` can be aborted with a `signal` and continued later.
 With another model, all vectors are dropped and made again.
 
 `validateCitation(db, "src/a.ts:10-20")` checks a citation against the index: format, path, and that the

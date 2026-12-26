@@ -54,3 +54,4 @@ export {
   type HybridSearchOptions,
   type SearchOptions,
 } from "./search/search.ts";
+export { VERSION } from "./version.ts";

@@ -2,12 +2,12 @@
 
 ## 1. Node runs the TypeScript sources directly
 
-- **Decision:** no build step, except for the web UI (see 32). Packages export `./src/index.ts`, imports carry the `.ts` extension, and
+- **Decision:** no build step for work in this repository, except for the web UI (see 32). Packages export `./src/index.ts`, imports carry the `.ts` extension, and
   `tsc` 7 only type-checks. `erasableSyntaxOnly` keeps out syntax that Node cannot strip.
 - **Why:** nothing to rebuild between an edit and a test run, and stack traces point at the sources.
 - **Rejected alternative:** compiling to `dist` with project references.
-- **Trade-off:** Node does not strip types inside `node_modules`, so publishing a package will need a
-  build. No enums, no parameter properties.
+- **Trade-off:** Node does not strip types inside `node_modules`, so what is published has to be built (see 38), and code
+  that names another file by its extension has to work with both. No enums, no parameter properties.
 
 ## 2. `Database` is imported from `node:sqlite` in one file, as `DatabaseSync`
 
@@ -351,11 +351,14 @@
   one document that was checked against its schema in `contracts.ts`; `stderr` has everything else. Exit codes: 0 done,
   1 failed or a citation that is not valid, 2 wrong usage, 130 interrupted. Options are checked before anything is
   opened. Control characters and direction marks from the repository are printed as `\uXXXX`, which in JSON is the same
-  character.
+  character. `serve` and `mcp` are commands too, but read their own options, since they run until they are stopped and
+  print no result. `run.ts` loads them only when they are called, which a test holds: `search` must not wait for the HTTP
+  server and the MCP library.
 - **Why:** ten commands with few options need no framework. A file name or a line of code can contain escape sequences
   that rewrite the terminal. A failed embedding is not a failure of `index`: the index is complete for everything
   else.
-- **Rejected alternatives:** `commander` or `yargs`; errors as JSON on `stdout`, which a script could take for a result.
+- **Rejected alternatives:** `commander` or `yargs`; errors as JSON on `stdout`, which a script could take for a result;
+  programs of their own for the servers, as it was before: three names and three ways to start for one index.
 - **Trade-off:** no completion for shells. A start takes about 0.4 s, mostly for Node.js and the Zod schemas.
 
 ## 23. A scan runs in a child process and leaves out files that crash the parser
@@ -372,6 +375,12 @@
   `finish()` of the last process resolves all imports: the crashed process had cleared `tree_state` with its first
   write, or had written nothing. The counts of the processes are added up, so the result is that of a scan without a
   crash.
+- **Left over directories:** the journal is in a `repo-intel-scan-*` directory in the temporary one. A command that is killed, also by
+  a second Ctrl+C, cannot remove it, so the next scan does. It takes only directories of the same user that hold nothing but
+  journals and have not changed for a week, and deletes the files by name. The journal of a running scan grows every second or is
+  given up after 60 s; the week is for one that was halted, or whose computer slept. If it did lose its journal, the scan would end with
+  an error and the next one go on. A process number in the name would say more at first sight, but not across containers that share
+  the directory.
 - **Not blamed:** exit code 1, which is an exception in our own code, `SIGINT`, `SIGTERM` and `SIGHUP`, and Ctrl+C on
   Windows (`0xC000013A`).
 - **Rejected alternatives:** `worker_threads` (the overflow ends the whole process, tried with Node.js 26.15.1); a
@@ -420,6 +429,10 @@
   be deleted, a connection would go on showing an index that is gone.
 - **Rejected alternatives:** opening the index for every request, which loads `sqlite-vec` each time; one long
   transaction, which would show old data and keep the WAL from shrinking.
+- **The search stays synchronous.** Measured with 1775 files and 48,093 chunks, about 27 times the chunks of this repository, on a Ryzen 5 3550H,
+  with random vectors: a search by words takes 23 ms (median) and 20 at once 0.6 s; with vectors 134 ms and 3 to 3.5 s. Other requests get
+  through between two searches: `/api/health` waited 0.2 to 0.6 s. One person at one machine does not notice that. Worker threads
+  would need a connection, `sqlite-vec` and a way to abort for each of them.
 - **Trade-off:** each read costs a `stat` of the file. On Windows an index cannot be deleted while a server has it open.
 
 ## 27. MCP: SDK v2, both protocols, six tools that only read
@@ -477,7 +490,8 @@
   port. A request with an `Origin` needs that of the server or one given with `--cors-origin`, which accepts only origins
   on this machine. This holds for all routes, not only for `POST` and `/mcp`. There is never a wildcard for CORS, and it
   allows `GET` and `POST` only: `DELETE` ends an MCP session, and there are none (the SDK answers it with 405). Bodies
-  are limited to 1 MiB, unknown query parameters are refused, and all answers have a CSP, `nosniff` and `no-store`.
+  are limited to 1 MiB, unknown query parameters of the API are refused, and all answers have a CSP, `nosniff` and `no-store`. The CSP allows
+  nothing, except for the page itself (see 39).
 - **Why:** any website can send requests to `127.0.0.1`. With DNS rebinding the browser even lets it read the answers,
   which hold source code; only the `Host` header gives it away. One rule for all routes cannot be forgotten on a new one.
 - **Errors** have a code and a message. A `PathError` repeats the path as it was sent, never the resolved one. A
@@ -539,23 +553,22 @@
   and brings `elkjs` 0.9.3; `cose` as the fallback for more than 300 files; `stress` of ELK (32 s for 300 files).
 - **Trade-off:** about 30 lines of our own instead of the adapter. The lines are drawn straight, not along the routes of ELK.
   Cytoscape.js adds the elements in the page, which takes up to a second for 1500 files. `elkjs` is licensed under EPL-2.0
-  or GPL-3.0-or-later, the other libraries in the page under MIT. It is used unchanged and stays a file of its own in `dist`. Whoever
-  publishes `dist` has to add its license and say where the source is.
+  or GPL-3.0-or-later, the other libraries in the page under MIT. The worker is used unchanged and stays a file of its own in `dist`, but its small
+  `elk-api.js` is bundled into the script of the page. The published package has the license and says where the source is (see 38).
 
-## 34. The web UI reaches the API through the proxy of Vite
+## 34. During development, the web UI reaches the API through the proxy of Vite
 
 - **Decision:** `vite` and `vite preview` listen on `127.0.0.1` and pass `/api` on to the server. A request whose `Host` is a
   loopback name with the port of the page gets the name of the server instead, and loses its `Origin` if that is exactly the
-  page. Every other `Host` and `Origin` goes through unchanged. The server does not serve the page, and its policy stays
-  `default-src 'none'`.
+  page. Every other `Host` and `Origin` goes through unchanged. Whoever only uses the page needs none of this: `repo-intel serve --ui`
+  serves it (see 39).
 - **Why:** for the browser, page and API have one origin, so no CORS is needed. A browser sends `Origin` with every `POST`, and
   the server refuses one that it does not know. Dropping it always would let any website start a reindex through the proxy:
   that of another website therefore gets to the server, which answers 403. Vite refuses a rebound domain itself, but lets any
   IP address, any port and `*.localhost` through. The server is stricter, and has to see the `Host` for that.
 - **Rejected alternatives:** `changeOrigin` of the proxy, which hides every `Host` from the server and leaves the check to the
-  settings of Vite; `--cors-origin` as the normal way; serving `dist` from the server, which would need a second, weaker
-  policy next to that of the API.
-- **Trade-off:** two processes. `dist` alone does not work without something that serves it and passes `/api` on. Behind a
+  settings of Vite; `--cors-origin` as the normal way.
+- **Trade-off:** two processes. Behind a
   forwarded port with another number, or opened to the network with `--host`, the page gets 403 from the API.
 
 ## 35. Imports of workspace packages lead to their sources
@@ -598,9 +611,9 @@
 
 ## 36. The server listens on port 4783 by default
 
-- **Decision:** `repo-intel-server` uses port 4783 unless `--port` names another, and so does the proxy of the web UI
-  unless `VITE_API_TARGET` does. The number is written in both places, since `web` does not import `server`; a test holds
-  that of the server.
+- **Decision:** `repo-intel serve` uses port 4783 unless `--port` names another, and so does the proxy of the web UI
+  unless `VITE_API_TARGET` does. The number is written in both places, since `args.ts` of the server would bring the whole
+  server into the configuration of Vite; a test holds that of the server.
 - **Why:** it was 4317, the standard port of OpenTelemetry (OTLP over gRPC). Whoever runs a collector could not start the
   server, and programs with OpenTelemetry would have sent their data to it. 4783 lies in a range that IANA lists as
   unassigned (4775-4783, registry of 2026-12-24).
@@ -613,8 +626,8 @@
 ## 37. End-to-end tests: Playwright as a library, real signals, and `strace` for links
 
 - **Decision:** `playwright` 1.63.0, pinned, is a dev dependency of `web` and runs under `node:test`, without its own test
-  runner. `pnpm e2e` builds the page and opens it through `vite preview` in front of a real server. The same scenarios run in
-  Chromium, Firefox and WebKit, each in a browser of its own. A test fails if the page throws, writes an error to the
+  runner. `pnpm e2e` builds the page and opens it twice: from the server itself, as `serve --ui` does, and through `vite preview` in
+  front of it. The same scenarios run in Chromium, Firefox and WebKit, each in a browser of its own. A test fails if the page throws, writes an error to the
   console, asks another host or breaks its own policy. That the policy works is shown by code that a test
   puts into the page: each attempt has to be reported as refused, and none may have an effect.
 - **Signals** are tested with processes in a group of their own, so that a test sees whether one is left behind. For a second
@@ -629,8 +642,49 @@
   `allowBuilds` stays as it is. `pnpm audit` is a job of its own, so that a new advisory does not hide whether the code works.
 - **Why:** the page, the signals and everything on Linux had never been run by a test. The first runs found a tab lost in
   Firefox, a violation of the policy at every start, and an import that leads to a wrong file on Linux.
+- **The package** is tested as it is installed: `pnpm test:package` packs it, adds it to an empty directory outside of this repository,
+  and runs `index`, `search`, `serve --ui` and `mcp` there. Only this shows a forgotten `.ts` or a missing dependency.
 - **Rejected alternatives:** `@playwright/test`, a second test runner next to `node:test`; the development server of Vite,
   which has no policy; the browser tests as a part of `pnpm test`, which would then need 1.2 GB of browsers everywhere;
   inotify for links, which does not tell of a `stat`.
 - **Trade-off:** the graph is a canvas, so only the size and the number of its pixels are checked, not what it shows. WebKit is
   not Safari. The pinned actions have to be updated by hand.
+
+## 38. One package is published, built by `tsc` and a script
+
+- **Decision:** `repo-intelligence` holds all of it, with `repo-intel` as its only command and nothing to import. `packaging/build.ts`
+  makes it in `dist/npm`: `tsc` with `rootDir: packages` writes `lib/core`, `lib/mcp`, `lib/server` and `lib/cli`, the built page goes to
+  `lib/web/dist`, and `"@repo-intel/core"` becomes the path of its file. The directories lie to each other as in `packages`, so the same
+  code finds the page and the process that scans in both. The script parses every file again and fails if an import leads nowhere.
+- **Versions:** the dependencies have the exact versions that are installed here. An installation does not see our lockfile, and the
+  checks in front of `oxc-resolver` were made for one version (see 11). `VERSION` in `core/src/version.ts` is the only place for our own.
+- **Licenses:** ours is MIT. `THIRD_PARTY_NOTICES` is made by the build and has every library that is in the page, as Vite reports it, Tailwind,
+  and what Cytoscape.js contains of others: that was looked up by hand for one version, and the build fails for another. It holds
+  the text of the EPL-2.0 and the address of the source of `elkjs` in exactly this version. The build also fails for a library
+  with a license that nobody has looked at.
+- **Why:** nobody wants the core without the program so far, and five packages would have to be published in step. `tsc` is
+  there already, and stack traces stay readable. Without an explicit `rootDir` it wrote next to the sources.
+- **`private: true`** stays in the manifest, so that nobody publishes by mistake. `pnpm pack` does not mind.
+- **Rejected alternatives:** a bundler for the code of Node.js, which would have to leave out three native libraries and
+  `child.ts`; the root as the package, with a second list of all dependencies; `bundledDependencies`, which would put packages into
+  `node_modules` of the package.
+- **Trade-off:** an installation needs about 500 MB, most of it for the ONNX runtime, which comes for all systems and once more for
+  browsers. `onnxruntime-node` and `protobufjs` have install scripts that are not needed; on Linux the first would download
+  CUDA. `allowBuilds` forbids both here, but that does not hold where the package is installed, so the README asks for
+  `--ignore-scripts`. With exact versions, a fix in a dependency needs a new version of ours.
+
+## 39. `serve --ui` serves the page from a fixed list
+
+- **Decision:** `UI_FILES` in `server/src/ui.ts` names five routes, each with its file and type. They are read into memory at the start,
+  and a request never becomes a path. Everything else stays 404. The built files have no hash in their names, so the list is
+  part of the code; the build fails if Vite makes a file that is not in it. Without `--ui` there is no page.
+- **Policy:** the answer to `/` is the only one that may run scripts and start a worker, both from this server alone. It cannot be framed. Its
+  scripts and styles are no pages, and keep `default-src 'none'` like the API and every refusal; for the worker of ELK, that is the policy it runs
+  under. `PAGE_DIRECTIVES` is the only copy: the configuration of Vite takes it from there for `vite preview`.
+- **Checks:** `Host` and `Origin` are checked for the page as for the API, because it is one more route of the same app. Page and API have one
+  origin, so no CORS is needed.
+- **Why:** one command and one process. A list cannot be led out of its directory by `..`, `%2f`, a link or another
+  spelling of a name, so nothing of that has to be checked. The page is off by default, since an MCP client does not need it.
+- **Rejected alternatives:** `serveStatic` of Hono, which makes a path from the request; reading the directory at the start, which would
+  serve whatever lies there; hashes in the names, which only help caches, and `no-store` forbids those; a second port for the page, which would need CORS.
+- **Trade-off:** 2.3 MB of memory, and the page is sent again at every start. After a new build, the server has to be started again.

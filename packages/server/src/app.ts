@@ -11,6 +11,7 @@ import {
   resolveInRepo,
   updateIndex,
   validateCitation,
+  VERSION,
   type IndexResult,
 } from "@repo-intel/core";
 import { createRepoIntelMcpServer, searchIndex, type RepoIntelContext } from "@repo-intel/mcp";
@@ -19,9 +20,9 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import * as z from "zod";
 
-import manifest from "../package.json" with { type: "json" };
 import { handleError, HttpError, parseInput } from "./errors.ts";
 import { addSecurityHeaders, allowOrigins, refuseForeignRequests } from "./security.ts";
+import { allowPage, serveUi, type Ui } from "./ui.ts";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -31,6 +32,8 @@ export interface AppOptions {
   getPort: () => number;
   /** Origins of web pages that may use this server, such as `http://localhost:5173`. */
   corsOrigins?: readonly string[];
+  /** The page, if it is wanted. */
+  ui?: Ui | undefined;
   /** Aborts a running reindex. */
   signal: AbortSignal;
 }
@@ -50,8 +53,8 @@ const TextSchema = z.string().min(1);
 
 const ReindexSchema = z.strictObject({ noVectors: z.boolean().default(false) });
 
-/** The HTTP API and the MCP endpoint, without a socket. */
-export function createApp({ context, getPort, corsOrigins = [], signal }: AppOptions): App {
+/** The HTTP API, the MCP endpoint and, if it is given, the page, without a socket. */
+export function createApp({ context, getPort, corsOrigins = [], ui, signal }: AppOptions): App {
   const { root, reader, log } = context;
   const app = new Hono();
 
@@ -59,6 +62,7 @@ export function createApp({ context, getPort, corsOrigins = [], signal }: AppOpt
   app.notFound(() => {
     throw new HttpError(404, "UNKNOWN_ROUTE", "There is nothing here");
   });
+  if (ui) allowPage(app);
   app.use(addSecurityHeaders());
   app.use(async (c, next) => {
     await next();
@@ -76,6 +80,8 @@ export function createApp({ context, getPort, corsOrigins = [], signal }: AppOpt
     }),
   );
 
+  if (ui) serveUi(app, ui);
+
   // One server object for each request, all with the same context. Clients of the protocol before
   // 2026-07-28 are served too, which is the default of `legacy`.
   const mcp = createMcpHandler(() => createRepoIntelMcpServer(context), {
@@ -83,7 +89,7 @@ export function createApp({ context, getPort, corsOrigins = [], signal }: AppOpt
   });
   app.all("/mcp", (c) => mcp.fetch(c.req.raw));
 
-  app.get("/api/health", (c) => c.json({ ok: true, version: manifest.version }));
+  app.get("/api/health", (c) => c.json({ ok: true, version: VERSION }));
 
   app.get("/api/status", (c) => {
     readQuery(c, {});

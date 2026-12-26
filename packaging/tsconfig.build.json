@@ -1,0 +1,17 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "noEmitOnError": true,
+    "rewriteRelativeImportExtensions": true,
+    // Without it, tsc could write next to the sources, in spite of outDir.
+    "rootDir": "../packages",
+    "outDir": "../dist/npm/lib"
+  },
+  "include": [
+    "../packages/core/src",
+    "../packages/mcp/src",
+    "../packages/server/src",
+    "../packages/cli/src"
+  ]
+}

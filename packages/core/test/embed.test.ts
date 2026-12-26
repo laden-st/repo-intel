@@ -5,6 +5,7 @@ import { test, type TestContext } from "node:test";
 
 import { withTransaction } from "../src/db/transaction.ts";
 import { resetVectorTable } from "../src/db/vector.ts";
+import { describeProgress } from "../src/scan/update.ts";
 import {
   createCoreIndexer,
   createTransformersEmbedder,
@@ -329,6 +330,16 @@ test("without sqlite-vec, storing vectors is an error that says why", async (t) 
   const { db, vectors } = indexRepo(t, createRepo(t, FILES));
   const embedding = embedPendingChunks({ db, vectors, embedder: createFakeEmbedder() });
   await assert.rejects(embedding, /cannot be stored: Disabled by the caller/);
+});
+
+test("progress says how long the rest will take", () => {
+  assert.equal(describeProgress(64, 0, 5000), "Embedded 64 of 64 chunks");
+  assert.equal(describeProgress(0, 10, 5000), "Embedded 0 of 10 chunks");
+  assert.equal(describeProgress(64, 436, 5000), "Embedded 64 of 500 chunks, about 35 s left");
+  assert.equal(
+    describeProgress(64, 17_536, 5000),
+    "Embedded 64 of 17600 chunks, about 23 min left",
+  );
 });
 
 test("rejects an invalid batch size", async (t) => {

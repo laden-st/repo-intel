@@ -60,7 +60,7 @@ function get<T>(schema: Schema<T>, path: string, query: Query, signal: AbortSign
   return request(schema, path, query, { signal });
 }
 
-/** The HTTP API of `repo-intel-server`. Answers are checked; every failure is a `RequestError`. */
+/** The HTTP API of `repo-intel serve`. Answers are checked; every failure is a `RequestError`. */
 export const api = {
   status: (signal: AbortSignal) => get(IndexStatusSchema, "status", {}, signal),
 

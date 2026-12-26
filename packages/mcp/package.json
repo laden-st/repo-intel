@@ -2,15 +2,11 @@
   "name": "@repo-intel/mcp",
   "version": "0.0.0",
   "private": true,
-  "bin": {
-    "repo-intel-mcp": "./src/stdio.ts"
-  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
-    "start": "node src/stdio.ts",
     "typecheck": "tsc -p .",
     "test": "node --test \"test/**/*.test.ts\""
   },

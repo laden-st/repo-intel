@@ -157,7 +157,8 @@ test("other machines cannot connect", async (t) => {
 
 test("the command line cannot open the server to others", () => {
   const defaults = parseServerOptions([]);
-  assert.deepEqual([defaults.port, defaults.corsOrigins, defaults.help], [4783, [], false]);
+  const { port, corsOrigins, help, withUi } = defaults;
+  assert.deepEqual([port, corsOrigins, help, withUi], [4783, [], false, false]);
   assert.deepEqual(defaults.context, {
     repoRoot: ".",
     dbPath: undefined,
@@ -166,12 +167,13 @@ test("the command line cannot open the server to others", () => {
     cacheDir: undefined,
   });
   const options = parseServerOptions(
-    "--port 0 --host 127.0.0.1 --repo r --db d --no-vectors --offline --cache-dir c --cors-origin http://localhost:5173 --cors-origin http://127.0.0.1:3000".split(
+    "--ui --port 0 --host 127.0.0.1 --repo r --db d --no-vectors --offline --cache-dir c --cors-origin http://localhost:5173 --cors-origin http://127.0.0.1:3000".split(
       " ",
     ),
   );
   assert.deepEqual(options, {
     help: false,
+    withUi: true,
     port: 0,
     corsOrigins: ["http://localhost:5173", "http://127.0.0.1:3000"],
     context: { repoRoot: "r", dbPath: "d", vectors: false, offline: true, cacheDir: "c" },
@@ -194,6 +196,7 @@ test("the command line cannot open the server to others", () => {
     ["--port", "x", "--port", "0"],
     ["--port", ""],
     ["--unknown"],
+    ["--ui=yes"],
     ["extra"],
   ];
   for (const args of wrong) {

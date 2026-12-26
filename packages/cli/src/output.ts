@@ -5,6 +5,14 @@ interface Schema<T> {
   parse(value: unknown): T;
 }
 
+/** A reader such as `head` may close the pipe early. That is not an error. */
+export function endWithReader(): void {
+  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+    process.exit();
+  });
+}
+
 /** Writes the one JSON document of a command, after checking it against its contract. */
 export function writeJson<T>(schema: Schema<T>, value: T): void {
   // Escaped like this, a character is the same for whoever parses the JSON.

@@ -1,17 +1,22 @@
-#!/usr/bin/env node
 import { Console } from "node:console";
 
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 
 import { openContext, type RepoIntelContext } from "./context.ts";
 import { logToStderr as log } from "./errors.ts";
-import { CONTEXT_HELP, ENVIRONMENT_HELP, parseServeOptions, UsageError } from "./options.ts";
+import {
+  CONTEXT_HELP,
+  ENVIRONMENT_HELP,
+  parseServeOptions,
+  printHelp,
+  UsageError,
+} from "./options.ts";
 import { createRepoIntelMcpServer } from "./server.ts";
 
 const HELP = `Serves the index of a repository to an MCP client over stdin and stdout.
 Create the index first, with "repo-intel index".
 
-Usage: repo-intel-mcp [options]
+Usage: repo-intel mcp [options]
 
 Options:
 ${CONTEXT_HELP}
@@ -19,18 +24,20 @@ ${CONTEXT_HELP}
 ${ENVIRONMENT_HELP}
 `;
 
-// stdout belongs to the protocol. A library that calls console.log() would break the connection.
-globalThis.console = new Console(process.stderr);
+/**
+ * The command `mcp`. Returns the exit code if it cannot start, and otherwise 0 while the connection keeps the
+ * process alive.
+ */
+export function runMcp(args: readonly string[]): number {
+  // stdout belongs to the protocol. A library that calls console.log() would break the connection.
+  globalThis.console = new Console(process.stderr);
 
-process.exitCode = start(process.argv.slice(2));
-
-function start(args: readonly string[]): number {
   let context: RepoIntelContext;
   try {
     const options = parseServeOptions(args);
     if (options.help) {
       // The protocol has not started, so this is like any other program.
-      process.stdout.write(HELP);
+      printHelp(HELP);
       return 0;
     }
     context = openContext({ ...options.context, log });

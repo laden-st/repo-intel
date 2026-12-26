@@ -5,6 +5,7 @@ import type { RepoIntelContext } from "@repo-intel/mcp";
 import { serve } from "@hono/node-server";
 
 import { createApp } from "./app.ts";
+import type { Ui } from "./ui.ts";
 
 /** The only address that the server ever listens on. It is not an option. */
 export const HOST = "127.0.0.1";
@@ -14,6 +15,8 @@ export interface ServerOptions {
   /** 0 for any free port. */
   port: number;
   corsOrigins?: readonly string[];
+  /** The page, if it is wanted. */
+  ui?: Ui | undefined;
 }
 
 export interface RunningServer {
@@ -28,10 +31,12 @@ export async function startServer({
   context,
   port: wantedPort,
   corsOrigins = [],
+  ui,
 }: ServerOptions): Promise<RunningServer> {
   const controller = new AbortController();
   let port = wantedPort;
-  const app = createApp({ context, getPort: () => port, corsOrigins, signal: controller.signal });
+  const { signal } = controller;
+  const app = createApp({ context, getPort: () => port, corsOrigins, ui, signal });
   const listening = Promise.withResolvers<AddressInfo>();
   const server = serve(
     { fetch: app.fetch, hostname: HOST, port: wantedPort },

@@ -2,12 +2,11 @@
   "name": "@repo-intel/server",
   "version": "0.0.0",
   "private": true,
-  "bin": {
-    "repo-intel-server": "./src/index.ts"
-  },
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
   "scripts": {
-    "start": "node src/index.ts",
     "typecheck": "tsc -p .",
     "test": "node --test \"test/**/*.test.ts\""
   },

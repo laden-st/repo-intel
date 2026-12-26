@@ -37,6 +37,9 @@ import { toQueryTerms } from "../src/search/terms.ts";
 
 export const FIXTURE = join(import.meta.dirname, "../../../fixtures/sample-ts-repo");
 
+/** The program, for tests that run it as a process. */
+export const CLI = join(import.meta.dirname, "../../cli/src/index.ts");
+
 /** For `--import`: makes a process fail if it uses the network or loads the embedding library. */
 export const GUARD = pathToFileURL(join(import.meta.dirname, "guard.ts")).href;
 

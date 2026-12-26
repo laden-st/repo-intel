@@ -44,7 +44,7 @@ test("every failure is an error with a code and a text for people", async (t) =>
     [refuse(500, "SOMETHING_NEW", "?"), "UNEXPECTED_ANSWER", /HTTP 500/],
     [() => Response.json({ files: "many" }), "UNEXPECTED_ANSWER", /same version/],
     // The proxy, when the server does not run.
-    [() => new Response("", { status: 500 }), "UNREACHABLE", /Start repo-intel-server/],
+    [() => new Response("", { status: 500 }), "UNREACHABLE", /Is "repo-intel serve" still running/],
     [() => Promise.reject(new TypeError("Failed to fetch")), "UNREACHABLE", /does not answer/],
   ];
   for (const [respond, code, text] of cases) {

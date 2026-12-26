@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
 
@@ -13,7 +12,7 @@ import {
 } from "@modelcontextprotocol/client";
 import { FindSymbolResultSchema, HealthSchema, IndexStatusSchema } from "@repo-intel/core";
 
-import { copyFixture, GUARD, writeRepoFile } from "../../core/test/helpers.ts";
+import { CLI, copyFixture, GUARD, writeRepoFile } from "../../core/test/helpers.ts";
 import { copyIndexedFixture, errorText, PROTOCOLS } from "../../mcp/test/helpers.ts";
 import { errorOf, get, send, startTestServer } from "./helpers.ts";
 
@@ -90,8 +89,7 @@ test("an old handshake is answered, and the older transport is not there", async
 });
 
 function start(...args: string[]) {
-  const main = join(import.meta.dirname, "../src/index.ts");
-  return spawn(process.execPath, ["--import", GUARD, main, ...args], { stdio: "pipe" });
+  return spawn(process.execPath, ["--import", GUARD, CLI, "serve", ...args], { stdio: "pipe" });
 }
 
 test("the program prints its address and serves the repository", async (t) => {

@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { IndexResultSchema } from "@repo-intel/core";
 
-import { createRepo, createTempDirectory } from "../../core/test/helpers.ts";
+import { CLI, createRepo, createTempDirectory } from "../../core/test/helpers.ts";
 import {
   countStored,
   findScanner,
@@ -19,7 +19,6 @@ import {
 } from "../../core/test/processes.ts";
 import { runJson } from "./helpers.ts";
 
-const CLI = join(import.meta.dirname, "../src/index.ts");
 const INTERRUPTED = "Interrupted. What was finished is kept; run the command again to go on\n";
 
 /** Runs `index` until a part of the repository is stored. */

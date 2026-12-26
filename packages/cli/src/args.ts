@@ -51,6 +51,12 @@ export type QueryCommand = CommonOptions &
     | { command: "cite"; citation: string }
   );
 
+/** Programs that go on until they are stopped. They read their options and print their help themselves. */
+export interface ProgramCommand {
+  command: "serve" | "mcp";
+  args: string[];
+}
+
 export type CommandName =
   | IndexCommand["command"]
   | SearchCommand["command"]
@@ -60,6 +66,7 @@ export type CommandLine =
   | IndexCommand
   | SearchCommand
   | QueryCommand
+  | ProgramCommand
   | { command: "help"; topic: CommandName | undefined };
 
 interface CommandSpec {
@@ -178,12 +185,18 @@ const COMMANDS: Record<CommandName, CommandSpec> = {
   },
 };
 
+const PROGRAMS: Record<ProgramCommand["command"], string> = {
+  serve: "Serve the index over HTTP on this machine; --ui adds the web UI",
+  mcp: "Serve the index to an MCP client over stdin and stdout",
+};
+
 export function parseCommandLine(args: readonly string[]): CommandLine {
   const [name, ...rest] = args;
   if (name === undefined || name === "--help" || name === "-h") {
     if (name === undefined) throw new UsageError("A command is needed");
     return { command: "help", topic: undefined };
   }
+  if (isProgramName(name)) return { command: name, args: rest };
   if (!isCommandName(name)) throw new UsageError(`Unknown command: ${name}`);
 
   const spec = COMMANDS[name];
@@ -250,18 +263,26 @@ export function getHelp(topic: CommandName | undefined): string {
     const usage = [name, ...args.map((arg) => `<${arg}>`)].join(" ");
     return `${usage.padEnd(22)}${summary}`;
   });
+  const programs = Object.entries(PROGRAMS).map(([name, summary]) => name.padEnd(22) + summary);
   return `Usage: repo-intel <command> [options]
 
 Commands:
 ${list(commands)}
 
-Options of every command:
+Programs that run until they are stopped, with options of their own:
+${list(programs)}
+
+Options of every other command:
 ${list(COMMON_HELP)}
 
 ${DASH_HELP}
 Paths are relative to the repository. Run "repo-intel <command> --help" for more options.
 Exit codes: 0 done, 1 failed or citation not valid, 2 wrong usage, 130 interrupted.
 `;
+}
+
+function isProgramName(name: string): name is ProgramCommand["command"] {
+  return Object.hasOwn(PROGRAMS, name);
 }
 
 function isCommandName(name: string): name is CommandName {

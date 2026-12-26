@@ -18,12 +18,12 @@ import {
   SearchResultSchema,
   TraceDirectionSchema,
   TraceResultSchema,
+  VERSION,
   type TraceResult,
 } from "@repo-intel/core";
 import { McpServer, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import * as z from "zod";
 
-import manifest from "../package.json" with { type: "json" };
 import { searchIndex, type RepoIntelContext } from "./context.ts";
 import { PublicError, toPublicMessage } from "./errors.ts";
 import { explain, MAX_EXCERPTS } from "./explain.ts";
@@ -48,7 +48,7 @@ const PATH_HELP = 'Path of a file in the repository, such as "src/index.ts"';
 export function createRepoIntelMcpServer(context: RepoIntelContext): McpServer {
   const { root, reader, log } = context;
   const server = new McpServer(
-    { name: "repo-intel", title: "repo-intel", version: manifest.version },
+    { name: "repo-intel", title: "repo-intel", version: VERSION },
     { instructions: INSTRUCTIONS },
   );
 
