@@ -72,8 +72,9 @@ starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
   `contracts.ts`. Progress and errors go to `stderr`; after an error, `stdout` is empty.
 - **Exit codes:** 0 done, also if files could not be parsed or embedded; 1 failed, or the citation is not valid;
   2 wrong usage; 130 interrupted. After Ctrl+C, what was finished is kept, and the next `index` goes on from there.
-- **Files that crash the parser** cost one restart of the scan. They are listed as `Parser crashed` and left alone
-  until they change. After 50 of them in one run, `index` stops with 1; run it again to go on.
+- **Files that crash the parser** or take longer than 60 s cost one restart of the scan. They are listed as
+  `Parser crashed` or `Indexing timed out` and left alone until they change. After 50 crashes or 5 timeouts in one run,
+  `index` stops with 1; run it again to go on. It also stops with 1 if the scan makes no progress for 60 s between files.
 
 ## MCP server
 
@@ -240,9 +241,9 @@ address the server refuses its requests, as it does those of other websites. The
 | `packages/core/src/fs/walk.ts`            | Directory walk with nested `.gitignore` support                                           |
 | `packages/core/src/fs/scan.ts`            | `scanRepo()`: finds what changed and hands it to the indexer; `recordUnparsable()`        |
 | `packages/core/src/scan/update.ts`        | `updateIndex()`: scan, then embed; for the command line and the HTTP server               |
-| `packages/core/src/scan/isolated.ts`      | `scanIsolated()`: scans in a child process, goes on after a crash of the parser           |
+| `packages/core/src/scan/isolated.ts`      | `scanIsolated()`: scans in a child process, goes on after a crash or a timeout            |
 | `packages/core/src/scan/child.ts`         | The child process                                                                         |
-| `packages/core/src/scan/journal.ts`       | The note of what the child works on                                                       |
+| `packages/core/src/scan/journal.ts`       | The note of what the child works on, and its heartbeat                                    |
 | `packages/core/src/terminal.ts`           | `escapeControls()`, for text from a repository; also `@repo-intel/core/terminal`          |
 | `packages/core/src/ast/indexer.ts`        | `createCoreIndexer()`, `INDEXER_VERSION`, repeated import resolution                      |
 | `packages/core/src/ast/parse.ts`          | `parseFile()`: runs `oxc-parser` on one file                                              |
@@ -291,7 +292,8 @@ connection without disturbing what still runs.
 
 `scanRepo()` runs in the calling process, which a deeply nested file ends. A program that scans code it does not trust
 calls `updateIndex()`, as the command line and the HTTP server do. It scans in a child process with `scanIsolated()`,
-marks such a file with `recordUnparsable()`, so that the next scan leaves it out, and embeds what is new.
+marks such a file, or one that takes too long, with `recordUnparsable()`, so that the next scan leaves it out, and embeds
+what is new.
 
 In a browser, only `@repo-intel/core/contracts` and `@repo-intel/core/terminal` can be imported. Everything else needs
 Node.js.

@@ -308,8 +308,10 @@
   process per file; counting brackets before parsing (chains of `a => a =>` or `else if` nest without any); passing
   the names of crashing files to the next process, which would forget them if the user stopped it.
 - **Trade-off:** each crash costs about 0.5 s and up to 250 ms of uncommitted work. A process that runs out of memory
-  or is killed with `SIGKILL` blames the file it worked on. A file that keeps the parser busy without end is not
-  detected.
+  or is killed with `SIGKILL` blames the file it worked on. A file that keeps the parser busy without end holds up the
+  scan, and the lock on the index, for 60 s: when the journal has not grown for that long, the parent kills the process
+  with `SIGKILL` and marks the file like one that crashes, up to 5 times in a scan. If no file was being worked on, the
+  scan fails.
 
 ## 24. The index is in `<repo>/.repo-intel`, and only an update writes to it
 

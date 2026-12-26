@@ -354,7 +354,7 @@ export type IndexStatus = z.infer<typeof IndexStatusSchema>;
 /** Result of `updateIndex()`: of the `index` command and of `POST /api/reindex`. */
 export const IndexResultSchema = z.object({
   scan: ScanResultSchema,
-  /** How often the scan was started again because a file had crashed the parser. */
+  /** How often the scan was started again because a file had crashed the parser or taken too long. */
   restarts: CountSchema,
   vectors: VectorStatusSchema,
   /** Null if nothing was embedded: not wanted, not possible or failed. */

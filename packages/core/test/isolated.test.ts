@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { appendFileSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { InterruptedError, openDatabase, openRepoRoot, scanIsolated } from "../src/index.ts";
+import { classifyExit, createWatchdog } from "../src/scan/isolated.ts";
 import { withJournal, readJournal } from "../src/scan/journal.ts";
 import {
   createRepo,
@@ -14,6 +15,8 @@ import {
 } from "./helpers.ts";
 
 const FAKE_CHILD = join(import.meta.dirname, "fake-child.ts");
+const HANGING_CHILD = join(import.meta.dirname, "hanging-child.ts");
+const TIMED_OUT = "Indexing timed out (no result within the time limit)";
 /** The exit code of a stack overflow on Windows. Elsewhere it is cut to 253, which is a crash as well. */
 const CRASH = 0xc00000fd;
 
@@ -35,16 +38,37 @@ function setUp(
   return { repo, scan, errors, logged };
 }
 
+type Scan = ReturnType<typeof setUp>["scan"];
+
 /** Scans with a child that ends as described. */
 function scanWithFake(
   t: TestContext,
-  scan: ReturnType<typeof setUp>["scan"],
-  behavior: { entry?: string; report?: string; code?: number; hang?: boolean },
-  signal?: AbortSignal,
+  scan: Scan,
+  behavior: {
+    journalAs?: "directory" | "nothing";
+    entry?: string;
+    report?: string;
+    code?: number;
+    hang?: boolean;
+  },
+  options: Parameters<Scan>[0] = {},
 ) {
   process.env["FAKE_CHILD"] = JSON.stringify(behavior);
   onCleanup(t, () => delete process.env["FAKE_CHILD"]);
-  return scan({ child: FAKE_CHILD, ...(signal && { signal }) });
+  return scan({ child: FAKE_CHILD, ...options });
+}
+
+/** Scans with a child that hangs on some files, or in `finish()`. It needs up to a second to start. */
+function scanWithHang(
+  t: TestContext,
+  scan: Scan,
+  hangOn: string[],
+  options: Parameters<Scan>[0] = {},
+) {
+  process.env["HANG_ON"] = JSON.stringify(hangOn);
+  onCleanup(t, () => delete process.env["HANG_ON"]);
+  const time = { fileTimeoutMs: 1000, idleTimeoutMs: 30_000, pollIntervalMs: 50 };
+  return scan({ child: HANGING_CHILD, ...time, ...options });
 }
 
 const entryFor = (path: string, contentHash = "0") =>
@@ -97,10 +121,11 @@ test("blames no file when it cannot know which one it was", async (t) => {
   const { scan, errors } = setUp(t);
   const cases = {
     "nothing was started": { code: CRASH },
+    "there is no journal yet": { journalAs: "nothing", code: CRASH },
     "the last file was finished": { entry: `${entryFor("a.ts")}\n`, code: CRASH },
     "the entry is cut off": { entry: entryFor("a.ts").slice(0, 20), code: CRASH },
     "an exception in JavaScript": { entry: entryFor("a.ts"), code: 1 },
-  };
+  } as const;
   for (const [name, behavior] of Object.entries(cases)) {
     // oxlint-disable-next-line no-await-in-loop -- The behavior is set in the environment.
     await assert.rejects(scanWithFake(t, scan, behavior), /The scan ended unexpectedly/, name);
@@ -138,13 +163,169 @@ test("an abort stops the child and leaves nothing behind", async (t) => {
     t,
     scan,
     { entry: entryFor("a.ts"), hang: true },
-    controller.signal,
+    { signal: controller.signal },
   );
   setTimeout(() => controller.abort(), 300);
   await assert.rejects(scanning, InterruptedError);
   assert.deepEqual(errors(), [], "the file it worked on is not to blame");
   assert.deepEqual(readdirSync(temporary), []);
   await assert.rejects(scan({ signal: controller.signal }), InterruptedError, "aborted before");
+});
+
+test("a file that takes too long is marked and left out until it changes", async (t) => {
+  const { repo, scan, errors, logged } = setUp(t, {
+    "a.ts": "export const a = 1;\n",
+    "b.ts": "export const b = 1;\n",
+    "c.ts": 'import "./b";\n',
+  });
+  const { result, restarts } = await scanWithHang(t, scan, ["b.ts"]);
+  assert.deepEqual([restarts, result.indexed, result.added, result.parsed], [1, 3, 3, 3]);
+  assert.deepEqual(result.parseErrors, [{ path: "b.ts", message: TIMED_OUT }]);
+  const problem =
+    "Indexing took too long for b.ts (no progress for 1 s); going on without this file";
+  assert.deepEqual(logged, [problem]);
+  assert.deepEqual(
+    errors().map((row) => row["parse_error"]),
+    [null, TIMED_OUT, null],
+  );
+
+  const again = await scanWithHang(t, scan, ["b.ts"]);
+  assert.deepEqual([again.restarts, again.result.parsed], [0, 0], "it is not tried again");
+  writeRepoFile(repo, "b.ts", "export const b = 2;\n");
+  assert.equal((await scan()).result.parsed, 1);
+  assert.ok(errors().every((row) => row["parse_error"] === null));
+});
+
+test("stops at the limit of files that take too long", async (t) => {
+  const files = ["b.ts", "c.ts", "d.ts"];
+  const { scan, errors } = setUp(t, Object.fromEntries(files.map((path) => [path, "x;\n"])));
+  await assert.rejects(
+    scanWithHang(t, scan, files, { maxTimeouts: 2 }),
+    /took too long for 2 files\. .* run the command again/,
+  );
+  assert.deepEqual(
+    errors().map((row) => [row["path"], row["parse_error"]]),
+    [
+      ["b.ts", TIMED_OUT],
+      ["c.ts", TIMED_OUT],
+    ],
+  );
+});
+
+test("no file is to blame when the scan stops between files", async (t) => {
+  const { scan, errors } = setUp(t);
+  const message = /timed out while no file was being indexed \(no progress for/;
+  await assert.rejects(
+    scanWithFake(
+      t,
+      scan,
+      { journalAs: "nothing", hang: true },
+      { idleTimeoutMs: 300, pollIntervalMs: 50 },
+    ),
+    message,
+    "at the start",
+  );
+  assert.deepEqual(errors(), []);
+  await assert.rejects(scanWithHang(t, scan, ["finish()"], { idleTimeoutMs: 2500 }), message);
+  const [a] = errors();
+  assert.deepEqual([a?.["path"], a?.["parse_error"]], ["a.ts", null], "the last file is fine");
+});
+
+test("a journal that cannot be read ends the scan, and not the program", async (t) => {
+  const { scan } = setUp(t);
+  const behavior = { journalAs: "directory", hang: true } as const;
+  const time = { idleTimeoutMs: 300, pollIntervalMs: 50 };
+  await assert.rejects(scanWithFake(t, scan, behavior, time), { code: "EISDIR" });
+});
+
+test("a process that ends in several ways at once is judged by the most important one", () => {
+  const cases = [
+    // [exit code, signal, aborted, timed out, meaning]
+    [null, "SIGKILL", true, true, "interrupted"],
+    [0, null, true, false, "interrupted"],
+    [null, "SIGTERM", false, true, "interrupted"],
+    [0, null, false, true, "report"],
+    [0, null, false, false, "report"],
+    [null, "SIGKILL", false, true, "timeout"],
+    [1, null, false, true, "timeout"],
+    [null, "SIGKILL", false, false, "crash"],
+    [CRASH, null, false, false, "crash"],
+    [1, null, false, false, "failure"],
+  ] as const;
+  for (const [code, name, isAborted, hasTimedOut, meaning] of cases) {
+    const label = `${code} ${name} ${isAborted} ${hasTimedOut}`;
+    assert.equal(classifyExit({ code, name }, isAborted, hasTimedOut), meaning, label);
+  }
+});
+
+test("the watchdog waits for the limit that applies, and starts again after progress", (t) => {
+  const directory = createTempDirectory(t);
+  const started = entryFor("a.ts");
+  const finished = `${started}\n`;
+  const start = (name: string, fileTimeoutMs: number, idleTimeoutMs: number) => {
+    const journal = join(directory, name);
+    const findStall = createWatchdog(journal, {
+      fileTimeoutMs,
+      idleTimeoutMs,
+      pollIntervalMs: 100,
+    });
+    return {
+      write: (content: string) => appendFileSync(journal, content),
+      /** The number of calls until it gives up, and the file to blame. */
+      run() {
+        for (let calls = 1; calls < 50; calls++) {
+          const stall = findStall();
+          if (stall) return [calls, stall.file?.path];
+        }
+        return [];
+      },
+      isQuietFor: (calls: number) => Array.from({ length: calls }, findStall).every((s) => !s),
+    };
+  };
+
+  assert.deepEqual(start("no journal", 200, 400).run(), [4, undefined]);
+  // The first call after a write sees that the journal has grown.
+  for (const [content, fileTimeoutMs, idleTimeoutMs, expected] of [
+    [started, 200, 400, [3, "a.ts"]],
+    [finished, 200, 400, [5, undefined]],
+    [started, 400, 200, [5, "a.ts"]],
+    [finished, 400, 200, [3, undefined]],
+    [started, 300, 300, [4, "a.ts"]],
+  ] as const) {
+    const watchdog = start(`${content.length} ${fileTimeoutMs}`, fileTimeoutMs, idleTimeoutMs);
+    watchdog.write(content);
+    assert.deepEqual(watchdog.run(), expected);
+  }
+
+  const watchdog = start("progress", 400, 200);
+  watchdog.write(started);
+  assert.ok(watchdog.isQuietFor(4), "it has looked up the file by now");
+  watchdog.write("\n");
+  assert.deepEqual(watchdog.run(), [3, undefined], "the file is finished and not to blame");
+});
+
+test("heartbeats keep a long phase without files alive, and are no entries", (t) => {
+  const location = join(createTempDirectory(t), "journal");
+  const { indexer, heartbeat, close } = withJournal({ version: "1", index: () => ({}) }, location);
+  onCleanup(t, close);
+  indexer.index(file("a.ts"));
+  let now = 5000;
+  t.mock.method(performance, "now", () => now);
+  const findStall = createWatchdog(location, {
+    fileTimeoutMs: 1000,
+    idleTimeoutMs: 3000,
+    pollIntervalMs: 1000,
+  });
+  for (let second = 0; second < 20; second++) {
+    for (let i = 0; i < 100; i++) heartbeat();
+    assert.equal(findStall(), undefined);
+    now += 1000;
+  }
+  const lines = readFileSync(location, "utf8").split("\n");
+  assert.equal(lines.length, 1 + 20 + 1, "one a second, however often it is called");
+  assert.deepEqual(readJournal(location), { finished: [entry("a.ts")] });
+  assert.deepEqual([findStall(), findStall()], [undefined, undefined]);
+  assert.deepEqual(findStall(), { file: undefined, limitMs: 3000 }, "without them it is over");
 });
 
 test("on Windows, Ctrl+C in the child is not a crash", async (t) => {

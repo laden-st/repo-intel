@@ -53,19 +53,21 @@ export interface FileIndexer {
    * Called after the last file, in the transaction that removes the deleted ones, unless the scan
    * was aborted. `treeState` is different from the previous scan if any file was added, removed or
    * renamed, or if a JSON file changed: imports may then lead elsewhere, even in files that were not
-   * parsed.
+   * parsed. Call `heartbeat` now and then in work that can take long.
    */
-  finish?(treeState: string): ScanWarning[];
+  finish?(treeState: string, heartbeat?: () => void): ScanWarning[];
 }
 
 export interface ScanOptions {
   db: Database;
   root: RepoRoot;
   indexer: FileIndexer;
+  /** Called over and over between files, to show that the scan goes on. It must be cheap. */
+  heartbeat?: () => void;
 }
 
 /** Brings the index in line with the working tree, parsing only files whose content changed. */
-export function scanRepo({ db, root, indexer }: ScanOptions): ScanResult {
+export function scanRepo({ db, root, indexer, heartbeat }: ScanOptions): ScanResult {
   const startedAt = performance.now();
   const files = createFileStore(db);
   const known = files.known();
@@ -93,6 +95,7 @@ export function scanRepo({ db, root, indexer }: ScanOptions): ScanResult {
   const batch = createTransactionBatch(db, TRANSACTION_MS);
   try {
     for (const entry of walkRepo(root)) {
+      heartbeat?.();
       recordTreeState(treeState, root, entry);
       if (entry.kind === "unsupported") result.unsupported++;
       else if (entry.kind === "skipped") skip(entry.skipped, entry.mayHoldFiles);
@@ -107,12 +110,14 @@ export function scanRepo({ db, root, indexer }: ScanOptions): ScanResult {
   withTransaction(db, () => {
     for (const { id, stamp } of touched) files.updateStamp(id, stamp);
     for (const [path, file] of gone) {
+      heartbeat?.();
       // A locked file or directory says nothing about what it holds: keep what is known.
       if (isUnreadable(path)) continue;
       files.remove(file.id);
       result.removed++;
     }
-    result.warnings = indexer.finish?.(treeState.digest("hex")) ?? [];
+    heartbeat?.();
+    result.warnings = indexer.finish?.(treeState.digest("hex"), heartbeat) ?? [];
   });
 
   result.indexed = files.count();

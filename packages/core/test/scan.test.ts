@@ -334,6 +334,21 @@ test("a file that grows past the limit while it is read is skipped", (t) => {
   assert.deepEqual(skippedPaths(scan(), "too-large"), ["src/types.ts"]);
 });
 
+test("a scan gives a sign of life for every entry, deleted file and import", (t) => {
+  const repo = createRepo(t, { "a.ts": 'import "./b";\n', "b.ts": "x;\n", "note.md": "x\n" });
+  const { db, root, indexer } = indexRepo(t, repo);
+  let signs = 0;
+  const scan = () => {
+    signs = 0;
+    scanRepo({ db, root, indexer, heartbeat: () => void signs++ });
+    return signs;
+  };
+  // One more before the indexer finishes.
+  assert.equal(scan(), 3 + 1);
+  rmSync(join(repo, "b.ts"));
+  assert.equal(scan(), 2 + 1 + 1 + 1, "with the deleted file and the import");
+});
+
 test("the tree state follows the content of resolver configurations, not their timestamps", (t) => {
   const { repo, db } = setUp(t);
   const root = openRepoRoot(repo);

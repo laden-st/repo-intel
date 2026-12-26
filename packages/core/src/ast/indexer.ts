@@ -56,9 +56,9 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
       return parsed.parseError === undefined ? {} : { parseError: parsed.parseError };
     },
 
-    finish(treeState) {
+    finish(treeState, heartbeat) {
       if (treeState !== previousTreeState) {
-        resolveStoredImports();
+        resolveStoredImports(heartbeat);
         writeState(db, "broken_configs", JSON.stringify(resolver.brokenConfigs()));
       }
       writeState(db, "tree_state", treeState);
@@ -74,8 +74,9 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
    * Any import can be affected, not only broken ones: a new `utils.ts` takes over from
    * `utils/index.ts`. So all of them are resolved again, from the specifiers in the database.
    */
-  function resolveStoredImports(): void {
+  function resolveStoredImports(heartbeat?: () => void): void {
     for (const stored of store.resolvableImports()) {
+      heartbeat?.();
       if (resolvedFiles.has(stored.fileId)) continue;
       const target = resolver.resolve(stored.importer, stored.specifier, stored.kind);
       if (target.resolution !== stored.resolution || target.path !== stored.resolvedPath) {

@@ -28,9 +28,9 @@ function scan({ repo, location, journal }: ScanJob): ScanReport {
     const root = openRepoRoot(repo);
     const { db } = openDatabase(location);
     try {
-      const { indexer, close } = withJournal(createCoreIndexer(db, root), journal);
+      const { indexer, heartbeat, close } = withJournal(createCoreIndexer(db, root), journal);
       try {
-        return { result: scanRepo({ db, root, indexer }) };
+        return { result: scanRepo({ db, root, indexer, heartbeat }) };
       } finally {
         close();
       }
