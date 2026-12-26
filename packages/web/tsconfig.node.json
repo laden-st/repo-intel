@@ -3,5 +3,5 @@
   "compilerOptions": {
     "lib": ["esnext", "dom", "dom.iterable"]
   },
-  "include": ["vite.config.ts", "proxy.ts", "test"]
+  "include": ["vite.config.ts", "proxy.ts", "test", "e2e"]
 }

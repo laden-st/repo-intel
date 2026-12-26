@@ -3,8 +3,8 @@
 Where the work stands, so that any session can go on from here. Decisions belong in
 [DECISIONS.md](DECISIONS.md); this file is only about what is done, what is next and what is not known.
 
-**Now:** M1 is done and waits for the owner's yes to commit (2026-12-26). Nothing of it is committed. It is meant as two
-commits: the links, and the port. **Next step:** M2, in a new session, after the questions marked "before M2" below.
+**Now:** M2 is done and committed on top of `6f8e815` (2026-12-26). M0 and M1 are:
+`d9ac70c` and `c9ee0a4`, `ea8b7d8` and `6f8e815`. **Next step:** M3, in a new session, after the questions marked "before M3" below.
 
 ## Rules for every milestone
 
@@ -12,7 +12,8 @@ commits: the links, and the port. **Next step:** M2, in a new session, after the
 - Node 26.15.1 through `PATH`, never `nvm use`. Tests are `node:test`.
 - The deny list in `fs/policy.ts` is never weakened. `MAX_RESOURCE_CHARS`, the schema, the versions of
   dependencies and the lockfile change only after the owner agreed.
-- Network paths are tested with a local named pipe (`openPipe()`), never with a real host.
+- Network paths are tested with a local named pipe (`openPipe()`), never with a real host. For Linux, `links.test.ts` does the
+  same with `strace`.
 - Subagents only read: exploration, and a fresh review with two rounds at most. They do not edit code.
 - The tests for a change are run once, the full suite once at the end of a milestone. No benchmarks and no comparisons of
   old and new unless the owner asks.
@@ -59,12 +60,11 @@ do with an entry leading outside work again, and so does `references: [{ "path":
 - The two tests for `imports` with slashes also pass without our check, because the resolver refuses these itself.
 - The tests with a drive (`x/C:/y`) prove less if the current directory is on the drive of the temporary directory.
 
-**Not verified:** anything on Linux or macOS. One test runs only there and has never been run: that `C:/x` and `\x` are not
-looked for in `node_modules`.
+**Not verified:** anything on macOS. What was open for Linux was run in M2.
 
 ## M1: done
 
-On top of `75bd10d`. No remote.
+On top of `75bd10d`, committed as `ea8b7d8` (links) and `6f8e815` (port). No remote.
 
 | Check                              | Result                                                                                                      |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -121,11 +121,27 @@ it, and its runs differ by more than that. Only two checks for hostile files wer
   the outside, or with `moduleSuffixes` that do not start with a dot.
 - Random repositories (295 with the final code) found nothing, but they had not found the holes of the reviews either.
 
-**Not verified:** anything on Linux or macOS, where `openPipe()` does not exist and those tests are skipped; short names of
+**Not verified:** anything on macOS, where `openPipe()` does not exist and those tests are skipped; short names of
 Windows (`LINKED~1`), which this drive does not make, so the rule for them is untested; a junction to a volume without a letter;
 a repository on a network share.
 
 ## M2: done
+
+On top of `6f8e815`. No remote, so the workflow has never run.
+
+| Check                              | Windows 10                                                                    | Linux (WSL2, Ubuntu 26.04)                                                              |
+| ---------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `pnpm typecheck`, `pnpm lint`      | exit 0                                                                        | exit 0                                                                                  |
+| Tests: core, cli, mcp, server, web | 222 + 20 + 24 + 23 + 16 = 305 pass, 0 fail, 23 skipped                        | 220 + 26 + 29 + 29 + 16 = 320 pass, 0 fail, 7 skipped, 1 todo                           |
+| Skipped                            | 17 with signals, 5 that are only for Linux, the real embedding model (opt-in) | 6 that are only for Windows, the real embedding model; the todo is the open point below |
+| `pnpm e2e`: 7 scenarios each       | Chromium, Firefox and WebKit: 21 pass                                         | not run: no browsers there                                                              |
+| `pnpm build`, `pnpm audit`         | exit 0, no known vulnerability                                                | build: exit 0                                                                           |
+
+**Changed files, product:** `packages/web/src/elk.ts`, `packages/core/src/contracts.ts` (why: see below), `packages/mcp/src/stdio.ts` (a signal while it is
+already stopping ends it at once, with 130, as in the HTTP server; before, `SIGTERM` after `SIGINT` did nothing). **Tests:** in `packages/core/test`
+`processes`, `links`, `link-cases`, `link-visitor` and `names` (new), `resolve` (its link cases moved to `link-cases`);
+`signals` (new) in `cli` and `server`; `llm` (new) and `stdio` in `mcp`; `packages/web/e2e/` (new). **Other:**
+`.github/workflows/ci.yml`, `playwright` 1.63.0 in `packages/web` and the lockfile, `README.md`, ADR 31, 32, 33 and 37, this file.
 
 **What the first runs found**
 
@@ -133,6 +149,52 @@ a repository on a network share.
   that still read its script. It took 18 of 27 tries on a busy machine, now 0 of 23. The cause seems to be in Firefox 155 itself; the page
   waits for the first answer of the worker now (ADR 33).
 - **Fixed: a violation of the Content-Security-Policy at every start.** Zod tried `new Function()` (ADR 31).
+- **Open, for the owner: a wrong import target on Linux.** If `src/a\b.ts` and `src/a/b.ts` both exist, an import of the first
+  leads to the second: `resolveInRepo()` reads the backslash as a separator. Nothing leaves the repository, and such names are not
+  indexed. The fix belongs to `ast/resolve.ts`, which M2 was not to touch, so `names.test.ts` has it as a `todo` test.
+
+**What is covered now**
+
+- `explain_with_llm` with the real `fetch`, as a process and in one: good answer and citations, 500, all five redirects, no
+  answer, half of an answer, more than 256 KiB (also endless and packed with gzip), a broken connection, a key that cannot be sent,
+  `--offline`. The key is in no answer and no log.
+- `index`: Ctrl+C, `SIGINT` and `SIGTERM`, to the command, to both processes and to the one that scans: 130, nothing left behind,
+  the next run goes on. A second Ctrl+C does not wait. The same for the HTTP server with a running reindex, and for the MCP server
+  while it waits for a language model.
+- On Linux, none of 73 repositories with a link to the outside made the resolver, the path inputs or the scan look there, in
+  about 7,600 looks that `strace` saw.
+- In three browsers: the worker, filter, inspector, search, symbols, citations, reindex; `<img onerror>` and direction marks as text;
+  injected scripts of six kinds do not run.
+
+**Measured on Linux:** the limits in `policy.test.ts` stay as they are. The slowest test (two files, 3 s for each) took 0.5 s
+alone, 1.1 s in the full run, and 2.8 s for both files next to two other suites. It never failed, but the last one is close.
+
+**How WSL2 was used:** without `sudo`. Everything is in `~/repo-intel-m2` (about 1.5 GB): Node.js 26.15.1, pnpm, `strace` from the
+packages of Ubuntu, and a copy of the repository. Its own DNS does not answer, so Node.js and `strace` were downloaded on Windows (checksums
+verified), and pnpm asked another resolver, for that process alone. It can be deleted with `rm -rf ~/repo-intel-m2`.
+
+**Firefox on this machine:** inside of the Claude app it does not start from `%LOCALAPPDATA%\ms-playwright`, because the app keeps that folder in a
+private place. With a copy of `firefox-1543` elsewhere and `PLAYWRIGHT_BROWSERS_PATH` it does. A normal terminal may have no browsers at all.
+
+**Weak spots**
+
+- The fixes for the last three remarks of the second review were seen by nobody else. They are small: a test kills its program at the
+  end, a sentence in `README.md`, a line of output.
+- The graph is a canvas. The tests see that something of the right size is drawn, not whether it is right.
+- The fix for Firefox was tried with the build of Playwright only, not with a released Firefox. Whether other browsers have a similar
+  point is not known; Chromium and WebKit never failed.
+- The `strace` test knows the links that are in its list, like the one with the pipe. What the resolver looks for above the root
+  (`package.json`, `node_modules`, `<root>.ts`, see ADR 11) is allowed there as well.
+- The signal tests need a scan that is still running 0.3 s after its start. They use 1,500 files, about 2 s here. A much faster
+  machine fails with "1500 files were stored".
+- After a second Ctrl+C, a `repo-intel-scan-*` directory stays in the temporary directory. M3 has that on its list.
+- The browser tests are not a part of `pnpm test`, so they are easy to forget before a change of the page is committed.
+
+**Not verified:** the workflow, which has never run: `playwright install --with-deps`, `strace` on the runner, and all of macOS (signals and
+`pgrep` there too; only the installation for macOS was simulated). The commits of the actions were compared with their tags over the network
+on 2026-12-26, so this is not left for the push; `actionlint` did not run, only a YAML parser. Also open: the page in a browser on Linux, with
+a file named `<img src=x onerror=…>.ts` (the index and the command line were tried with it); Ctrl+C in a real console of
+Windows; a released Firefox, and Safari; a real language model, or one behind HTTPS.
 
 ## What the planning phase found
 
@@ -145,8 +207,7 @@ out; the numbers are those of Checkpoint 0.
    `new URL("child.ts")` in `scan/isolated.ts` and the import of `../package.json` in mcp and server. Careful: with a
    wrong `rootDir`, `tsc` wrote its output next to the sources, in spite of `--outDir`. It happened in this phase, and
    those 104 files were removed.
-3. **More can be checked on this machine than assumed.** WSL2 with Ubuntu is installed (stopped, not looked into), and
-   the browsers of Playwright 1.63.0 are in the cache: Chromium 1243, Firefox 1543, WebKit 2359. Edge is installed too.
+3. More can be checked on this machine than assumed. Used in M2.
 4. **CI cannot run yet:** the repository has no remote, and `actionlint` is not installed.
 5. **There is no `LICENSE` file,** which matters before anything is published.
 
@@ -156,28 +217,10 @@ out; the numbers are those of Checkpoint 0.
 | ------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | **M0** Close 7D-1 (done)        | The findings on 7D-1, small debts                             | 0 visits to the pipe for all dotted specifiers; no file outside; docs true                                        |
 | **M1** Links, port (done)       | No link of a repository leads to the outside, not even a look | 0 visits for every link scenario, or the rest is listed in ADR 11; scans at most 15 % slower                      |
-| **M2** CI and end-to-end tests  | What was never run is run                                     | Signals pass on Linux; the page works in three browsers; the workflow is ready                                    |
+| **M2** CI, browsers (done)      | What was never run is run                                     | Signals pass on Linux; the page works in three browsers; the workflow is ready                                    |
 | **M3** One program, and a build | `repo-intel serve --ui` and `mcp`, installable                | The packed tarball works in an empty directory: index, search, serve, mcp                                         |
 | **M4** Features                 | `jsconfig`, CommonJS, k-hop, watch, git diff, configuration   | Each feature has tests and a run on a real repository                                                             |
 | **M5** Acceptance               | Everything together                                           | All scenarios (CLI, HTTP, MCP, browser) pass on Windows and Linux; what is not verified is listed for the release |
-
-### M2: CI and end-to-end tests
-
-- **Files:** `.github/workflows/ci.yml`, `mcp/test/`, `cli/test/`, `server/test/`, `web/e2e/`, `package.json`.
-- **New dependency:** `playwright` 1.63.0 as a dev dependency of `web`, as a library under `node:test`. Its own test
-  runner is not needed, and its browsers are on this machine already.
-- **CI:** Windows, Linux and macOS with Node 26.15.1; `pnpm install --frozen-lockfile`, checks, build, `pnpm audit`,
-  Playwright on Linux. Read-only token, actions pinned by hash.
-- **Language model:** `explain_with_llm` through the real `fetch` against a server on `127.0.0.1`: good answer, HTTP 500,
-  redirect, timeout, too large; the key never appears in an error.
-- **Signals:** there are tests for `SIGTERM` of both servers, but none sends a signal to `index`. To add: `SIGINT` and
-  `SIGTERM` to `index` (130, no process left behind, the next run goes on), `SIGINT` to the servers, a second signal.
-  On Windows they are skipped with a reason.
-- **Browser:** graph drawn by the ELK worker, filter, inspector, search, symbols, citation, reindex; a hostile repository
-  (`<img onerror>`, direction marks) shown as text; no CSP violation, and an injected script does not run.
-- **Risks:** tests that depend on time (the 3 s limit is measured on Linux first); a canvas can only be checked by its
-  pixels and through the list of files next to it.
-- **Agents:** one fresh review.
 
 ### M3: one program, and a build
 
@@ -222,11 +265,11 @@ command on. No agents otherwise.
 | Port                 | 4783 since M1 (ADR 36)                                                                     |
 | `MAX_FILE_BYTES`     | Stays at 2 MiB. No finding speaks against it, and the 60 s limit for a file is tuned to it |
 | `MAX_RESOURCE_CHARS` | Stays at 1,000,000 on purpose                                                              |
-| Dependencies         | `playwright` in M2. Nothing else                                                           |
+| Dependencies         | `playwright` 1.63.0 since M2. Nothing else                                                 |
 
 ## Where things can be checked
 
-| Here, on Windows 10                                         | Here, in WSL2 (if allowed)             | Only in GitHub Actions or by hand              |
+| Here, on Windows 10                                         | Here, in WSL2                          | Only in GitHub Actions or by hand              |
 | ----------------------------------------------------------- | -------------------------------------- | ---------------------------------------------- |
 | All checks; pipes and links; CLI, HTTP and MCP as processes | `SIGINT`, `SIGTERM`, exit codes        | macOS                                          |
 | Chromium, Edge, Firefox and Playwright's WebKit             | File names that differ only in case    | Safari itself; the workflow file               |
@@ -237,9 +280,8 @@ command on. No agents otherwise.
 
 | Needed    | Question                                                                    | Recommendation                                            |
 | --------- | --------------------------------------------------------------------------- | --------------------------------------------------------- |
-| before M2 | `playwright` 1.63.0 as a dev dependency?                                    | Yes                                                       |
-| before M2 | Use WSL2, with Node 26.15.1 in a directory of its own?                      | Yes, otherwise signals stay untested until CI runs        |
-| before M2 | Will there be a GitHub remote?                                              | Without one, the workflow stays untested                  |
+| any time  | May `ast/resolve.ts` be changed for the wrong target on Linux (see M2)?     | Yes, together with M4a, which touches it anyway           |
+| any time  | Will there be a GitHub remote?                                              | Without one, the workflow and macOS stay untested         |
 | before M3 | One published package or several? Its name, and the license of the project? | One package; name and license are for the owner to choose |
 | before M4 | Which features first, and are all six wanted?                               | M4a, then M4b                                             |
 
@@ -248,4 +290,3 @@ command on. No agents otherwise.
 - The figures from earlier sessions (1,819 restored links, 156 of 365 files, 22 minutes of embedding, 1 s for 20
   searches) were not measured again: the monorepos are not on this machine where it was searched for them.
 - `oxc-resolver` is trusted in the points that were tried with 11.25.1, see the weak spots of M1.
-- The page has not run in a browser under a test yet.

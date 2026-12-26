@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p . && tsc -p tsconfig.node.json",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --test \"test/**/*.test.ts\"",
+    "e2e": "vite build && node --test \"e2e/**/*.test.ts\""
   },
   "dependencies": {
     "@repo-intel/core": "workspace:*",
@@ -20,6 +21,7 @@
   "devDependencies": {
     "@solidjs/vite-plugin": "^3.0.1",
     "@tailwindcss/vite": "^4.3.5",
+    "playwright": "1.63.0",
     "tailwindcss": "^4.3.5",
     "vite": "^8.4.6"
   },

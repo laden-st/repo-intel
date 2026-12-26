@@ -609,3 +609,28 @@
 - **Trade-off:** unassigned does not mean unused, and Windows can be set up to take ports for outgoing connections from
   1024 on. If the port is taken, the server says so and ends; `--port` helps. Scripts and MCP clients that name the
   old port have to be changed.
+
+## 37. End-to-end tests: Playwright as a library, real signals, and `strace` for links
+
+- **Decision:** `playwright` 1.63.0, pinned, is a dev dependency of `web` and runs under `node:test`, without its own test
+  runner. `pnpm e2e` builds the page and opens it through `vite preview` in front of a real server. The same scenarios run in
+  Chromium, Firefox and WebKit, each in a browser of its own. A test fails if the page throws, writes an error to the
+  console, asks another host or breaks its own policy. That the policy works is shown by code that a test
+  puts into the page: each attempt has to be reported as refused, and none may have an effect.
+- **Signals** are tested with processes in a group of their own, so that a test sees whether one is left behind. For a second
+  signal, something has to hold up the first: the process that scans is halted with `SIGSTOP`, or the embedding library is
+  replaced by one that never finishes loading. Both servers answer a second signal, whichever it is, with exit code 130. On
+  Windows these tests are skipped: there a signal ends a process at once, and Node.js cannot send Ctrl+C.
+- **Links on Linux:** nothing there notices a mere look, as the pipe on Windows does. So `links.test.ts` runs the resolver, the
+  path inputs and a scan under `strace`, for the same links, and follows every path that was given to the system. In CI the
+  test fails without `strace`; elsewhere it is skipped.
+- **CI:** Linux, Windows and macOS with the lowest supported Node.js, a token that can only read, no secrets, and actions
+  pinned by commit. The browsers are downloaded in a step of their own, since the package has no install script, and
+  `allowBuilds` stays as it is. `pnpm audit` is a job of its own, so that a new advisory does not hide whether the code works.
+- **Why:** the page, the signals and everything on Linux had never been run by a test. The first runs found a tab lost in
+  Firefox, a violation of the policy at every start, and an import that leads to a wrong file on Linux.
+- **Rejected alternatives:** `@playwright/test`, a second test runner next to `node:test`; the development server of Vite,
+  which has no policy; the browser tests as a part of `pnpm test`, which would then need 1.2 GB of browsers everywhere;
+  inotify for links, which does not tell of a `stat`.
+- **Trade-off:** the graph is a canvas, so only the size and the number of its pixels are checked, not what it shows. WebKit is
+  not Safari. The pinned actions have to be updated by hand.

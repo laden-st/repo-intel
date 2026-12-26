@@ -1,15 +1,30 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { Client, JSONRPC_VERSION } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { SearchResultSchema } from "@repo-intel/core";
+import {
+  embedPendingChunks,
+  openDatabase,
+  SearchResultSchema,
+  TRANSFORMERS_SPACE,
+} from "@repo-intel/core";
 
-import { copyFixture, GUARD } from "../../core/test/helpers.ts";
+import {
+  buildIndex,
+  copyFixture,
+  createFakeEmbedder,
+  createTempDirectory,
+  GUARD,
+  writeRepoFile,
+} from "../../core/test/helpers.ts";
+import { SIGNAL_TEST, waitUntil } from "../../core/test/processes.ts";
 import { copyIndexedFixture, PROTOCOLS } from "./helpers.ts";
 
 const STDIO = join(import.meta.dirname, "../src/stdio.ts");
@@ -112,10 +127,70 @@ test("says why it cannot start, on stderr, and does not create an index", async 
   assert.equal(existsSync(join(repo, ".repo-intel")), false);
 });
 
-test("SIGTERM ends it in an orderly way", async (t) => {
-  if (process.platform === "win32") return t.skip("On Windows, a signal ends a process at once");
-  const { child, exited, stderr } = start("--repo", copyIndexedFixture(t));
-  child.stderr.once("data", () => child.kill("SIGTERM"));
-  assert.equal(await exited, 0);
-  assert.match(await stderr, /serves/);
-});
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  test(`${signal} ends it in an orderly way`, SIGNAL_TEST, async (t) => {
+    const { child, exited, stderr } = start("--repo", copyIndexedFixture(t));
+    // Otherwise a program that does not end would hold up the run after the deadline.
+    t.after(() => child.kill("SIGKILL"));
+    child.stderr.once("data", () => child.kill(signal));
+    assert.equal(await exited, 0);
+    assert.match(await stderr, /serves/);
+  });
+}
+
+/** Takes the place of the embedding library, and is busy with loading for ever. */
+const STUCK_LIBRARY = `process.stderr.write("LOADING\\n"); setInterval(() => {}, 1000); await new Promise(() => {});
+export const env = {}, pipeline = undefined;`;
+const STUCK = `import { registerHooks } from "node:module";
+const url = "data:text/javascript," + ${JSON.stringify(encodeURIComponent(STUCK_LIBRARY))};
+registerHooks({
+  resolve: (name, context, next) =>
+    name === "@huggingface/transformers" ? { url, shortCircuit: true } : next(name, context),
+});`;
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  test(`${signal} after SIGINT does not wait for the model`, SIGNAL_TEST, async (t) => {
+    const repo = copyFixture(t);
+    const { db, vectors } = openDatabase(buildIndex(repo));
+    await embedPendingChunks({
+      db,
+      vectors,
+      embedder: createFakeEmbedder(TRANSFORMERS_SPACE.model),
+    });
+    db.close();
+    // As far as the program can tell, the model is there.
+    const cacheDir = createTempDirectory(t);
+    const files = ["config.json", "tokenizer.json", "tokenizer_config.json"];
+    for (const file of [...files, "onnx/model_quantized.onnx"]) {
+      writeRepoFile(join(cacheDir, ...TRANSFORMERS_SPACE.model.split("@")), file, "{}");
+    }
+
+    const stuck = `data:text/javascript,${encodeURIComponent(STUCK)}`;
+    const args = ["--import", stuck, STDIO, "--repo", repo, "--cache-dir", cacheDir];
+    const child = spawn(process.execPath, args, { stdio: "pipe" });
+    t.after(() => child.kill("SIGKILL"));
+    const exited = once(child, "exit");
+    let log = "";
+    child.stderr.on("data", (chunk: Buffer) => (log += chunk.toString()));
+    child.stdout.resume();
+    const info = { protocolVersion: "2025-06-18", capabilities: {} };
+    const search = { name: "search_code", arguments: { query: "capitalize" } };
+    for (const message of [
+      {
+        id: 1,
+        method: "initialize",
+        params: { ...info, clientInfo: { name: "raw", version: "1" } },
+      },
+      { method: "notifications/initialized" },
+      { id: 2, method: "tools/call", params: search },
+    ]) {
+      child.stdin.write(`${JSON.stringify({ jsonrpc: JSONRPC_VERSION, ...message })}\n`);
+    }
+    await waitUntil("the model is being loaded", () => log.includes("LOADING"));
+    child.kill("SIGINT");
+    await sleep(300);
+    assert.equal(child.exitCode, null, "the first signal waits, so that nothing is cut off");
+    child.kill(signal);
+    assert.deepEqual(await exited, [130, null]);
+  });
+}

@@ -27,13 +27,25 @@ Only the web UI has a build step. Node runs all other `.ts` files directly.
 | `pnpm format`    | Formats in place with `oxfmt`                                            |
 | `pnpm test`      | Runs `node --test` in every package; temporary files go to the OS tmpdir |
 | `pnpm build`     | Builds the web UI into `packages/web/dist`                               |
+| `pnpm e2e`       | Builds the web UI and tests it in Chromium, Firefox and WebKit           |
 
-The tests never use the network. One test runs the real embedding model and is skipped unless asked for; it
+The tests use no network, only `127.0.0.1`. One test runs the real embedding model and is skipped unless asked for; it
 downloads about 23 MB on first use, to `~/.cache/repo-intel/models` or to `REPO_INTEL_MODEL_CACHE`:
 
 ```sh
 REPO_INTEL_REAL_EMBEDDINGS=1 pnpm test                  # PowerShell: $env:REPO_INTEL_REAL_EMBEDDINGS = "1"
 ```
+
+`pnpm e2e` needs the browsers of Playwright, about 1.2 GB on disk, which nothing downloads by itself:
+
+```sh
+pnpm --filter @repo-intel/web exec playwright install chromium firefox webkit
+```
+
+What a system cannot show is skipped with a reason. The tests of signals do not run on Windows. That no link is
+followed out of a repository is checked with a named pipe on Windows, and on Linux with `strace`, which has to be
+installed; there is no such check for macOS. `.github/workflows/ci.yml` runs the checks on Linux, Windows and
+macOS, and the browsers on Linux.
 
 ## Command line
 
@@ -125,7 +137,8 @@ node packages/server/src/index.ts --repo <path>                 # http://127.0.0
 ```
 
 It takes the options of the MCP server and `--port <n>` (0 for any free port). It prints its address to `stdout` and
-stops on Ctrl+C. The index has to exist already.
+stops on Ctrl+C, also in the middle of a reindex, of which the finished part is kept. A second Ctrl+C does not wait
+for anything (exit code 130). The index has to exist already.
 
 | Route                         | Answer                                                                                         |
 | ----------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -195,7 +208,7 @@ address the server refuses its requests, as it does those of other websites. The
 | `packages/cli/src/commands/`              | `index`, `search`, and the commands that only read (`query.ts`)                           |
 | `packages/cli/src/interrupt.ts`           | Turns Ctrl+C into an abort                                                                |
 | `packages/cli/src/output.ts`              | JSON and text output without control characters                                           |
-| `packages/cli/test/`                      | Tests that run the command as a process, without network                                  |
+| `packages/cli/test/`                      | Tests that run the command as a process, without network, and send it signals             |
 | `packages/mcp/src/index.ts`               | Public API of `@repo-intel/mcp`                                                           |
 | `packages/mcp/src/stdio.ts`               | Entry point of `repo-intel-mcp`                                                           |
 | `packages/mcp/src/server.ts`              | `createRepoIntelMcpServer()`: tools and resources, for any transport                      |
@@ -204,14 +217,14 @@ address the server refuses its requests, as it does those of other websites. The
 | `packages/mcp/src/llm.ts`                 | Settings of the language model, and the request to it                                     |
 | `packages/mcp/src/errors.ts`              | Which errors a client may see                                                             |
 | `packages/mcp/src/options.ts`             | Command line options of both servers                                                      |
-| `packages/mcp/test/`                      | Tests with a real MCP client, in this process and over stdio                              |
+| `packages/mcp/test/`                      | Tests with a real MCP client, and with a language model service on `127.0.0.1`            |
 | `packages/server/src/index.ts`            | Entry point of `repo-intel-server`                                                        |
 | `packages/server/src/args.ts`             | Its options and help                                                                      |
 | `packages/server/src/serve.ts`            | `startServer()`: listens on `127.0.0.1`, stops in an orderly way                          |
 | `packages/server/src/app.ts`              | `createApp()`: the routes and the MCP endpoint                                            |
 | `packages/server/src/security.ts`         | `Host` and `Origin` checks, CORS, headers                                                 |
 | `packages/server/src/errors.ts`           | Errors as JSON with a status                                                              |
-| `packages/server/test/`                   | Tests over real HTTP requests on `127.0.0.1`                                              |
+| `packages/server/test/`                   | Tests over real HTTP requests on `127.0.0.1`, and with signals                            |
 | `packages/web/src/app.tsx`                | The page: header, views, the selected file                                                |
 | `packages/web/src/api.ts`                 | Client of the HTTP API; checks every answer with its schema                               |
 | `packages/web/src/load.ts`                | Requests in a memo, aborted when they are out of date                                     |
@@ -222,6 +235,7 @@ address the server refuses its requests, as it does those of other websites. The
 | `packages/web/proxy.ts`                   | Passes `/api` on without weakening the checks of the server                               |
 | `packages/web/vite.config.ts`             | Vite, and the Content-Security-Policy of the built page                                   |
 | `packages/web/test/`                      | Tests of `lib/`, the client, the proxy and the rules for the sources                      |
+| `packages/web/e2e/`                       | What a user does (`scenarios.ts`), in each of three browsers                              |
 | `packages/core/src/index.ts`              | Public API of `@repo-intel/core`                                                          |
 | `packages/core/src/contracts.ts`          | Zod schemas and types of every public output; also `@repo-intel/core/contracts`           |
 | `packages/core/src/db/open.ts`            | `openDatabase()`: pragmas, `sqlite-vec`, migrations                                       |
@@ -267,7 +281,10 @@ address the server refuses its requests, as it does those of other websites. The
 | `packages/core/src/search/citation.ts`    | `validateCitation()`                                                                      |
 | `packages/core/src/search/excerpts.ts`    | `getExcerpts()`, `getFileExcerpts()`: whole pieces of code from the index                 |
 | `packages/core/test/`                     | Tests; `helpers.ts` copies the fixture, `guard.ts` forbids the network to a process       |
+| `packages/core/test/processes.ts`         | Starts programs for tests that send signals                                               |
+| `packages/core/test/link-cases.ts`        | Links that lead outside, for the tests with the pipe and with `strace`                    |
 | `fixtures/sample-ts-repo/`                | Small project full of traps, described in its [README](fixtures/sample-ts-repo/README.md) |
+| `.github/workflows/ci.yml`                | Checks on three systems, the browser tests and `pnpm audit`                               |
 | `docs/DECISIONS.md`                       | Architecture decision records                                                             |
 | `docs/PROGRESS.md`                        | What is done, what comes next, and what has not been checked                              |
 
