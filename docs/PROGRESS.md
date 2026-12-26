@@ -125,6 +125,15 @@ it, and its runs differ by more than that. Only two checks for hostile files wer
 Windows (`LINKED~1`), which this drive does not make, so the rule for them is untested; a junction to a volume without a letter;
 a repository on a network share.
 
+## M2: done
+
+**What the first runs found**
+
+- **Fixed: Firefox lost the tab** when the filter was changed while the first graph was arranged. The page ended the ELK worker while
+  that still read its script. It took 18 of 27 tries on a busy machine, now 0 of 23. The cause seems to be in Firefox 155 itself; the page
+  waits for the first answer of the worker now (ADR 33).
+- **Fixed: a violation of the Content-Security-Policy at every start.** Zod tried `new Function()` (ADR 31).
+
 ## What the planning phase found
 
 Tried with throwaway repositories outside of this one, `oxc-resolver` 11.25.1 and a local named pipe. What M0 settled is left

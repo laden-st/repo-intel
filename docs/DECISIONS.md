@@ -496,6 +496,9 @@
   it is unused. `contracts.ts` only imports `zod`, `terminal.ts` nothing.
 - **Rejected alternatives:** types only, which would show a page of another version wrong data without a word; a copy of the
   schemas; a package of its own for one file.
+- **Zod without code from text:** in a browser, `contracts.ts` sets `jitless`. Otherwise Zod tries `new Function()` once. The
+  policy of the page refuses that, which costs nothing, but the browser reports a violation at every start, and a real one could
+  hide behind it.
 - **Trade-off:** the page contains Zod. An import added to `contracts.ts` can break it, which the test reports.
 
 ## 32. The web UI: Solid 2, Vite 8 and Tailwind 4, without a router or a store
@@ -508,13 +511,14 @@
 - **Untrusted text:** names, code, comments and messages are text nodes. Direction marks are shown as `\u202e`. The page has no
   `innerHTML`, `href` or `src` of its own, which a test checks. The built page has a Content-Security-Policy as a second line.
 - **Rejected alternatives:** `createEffect()` with `fetch`; a router, as long as nobody needs links to a view.
-- **Trade-off:** the state of the page is lost on reload. The page itself is not tested automatically, only its functions.
+- **Trade-off:** the state of the page is lost on reload. The page itself is only tested by `pnpm e2e`, which needs browsers (see 37).
 
 ## 33. The graph: Cytoscape.js, and ELK in a worker of its own
 
 - **Decision:** `elkjs` 0.12.2 arranges the files in a Web Worker, and Cytoscape.js 3.35.1 draws them where it says. Up to 300 files ELK uses its normal settings, up to 2000 the placement `SIMPLE` with a thoroughness of 1. More
   files are not drawn. `cose` can be chosen for up to 300 files; it runs a few steps per frame and stops after 8 s. Selecting
-  a file only changes classes and never starts a layout.
+  a file only changes classes and never starts a layout. A layout that is out of date is stopped by ending the worker, but
+  not before the worker has answered once.
 - **Why:** measured with Node.js on a Ryzen 5 3550H, for graphs with 2.4 imports per file:
 
   | Files | ELK   | ELK, quick | `cose`, 1000 steps |
@@ -526,6 +530,10 @@
 
   So `cose` is no way out for large graphs. The number of its steps cannot be planned either: in a page in the background, a
   step took four times as long as in Node.js. Only a clock keeps the promise.
+
+  Firefox 155 loses the whole tab if a worker has to end while it still reads the 1.6 MB of ELK; without automation the page
+  stopped at the same point. It happened when the filter was changed while the first graph was arranged: in 18 of 27 tries on
+  a busy machine, and in none of 23 after the change.
 
 - **Rejected alternatives:** `cytoscape-elk` 2.4.0, which runs ELK in the page, cannot be stopped, does not handle its errors
   and brings `elkjs` 0.9.3; `cose` as the fallback for more than 300 files; `stress` of ELK (32 s for 300 files).

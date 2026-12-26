@@ -52,7 +52,12 @@ function start(args: readonly string[]): number {
     // A request to a language model could keep the process alive for another minute.
     process.exit(0);
   };
-  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, stop);
+  const interrupt = (): Promise<void> => {
+    // A second signal does not wait for anything.
+    if (isStopping) process.exit(130);
+    return stop();
+  };
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, interrupt);
   // The client is gone.
   process.stdin.once("end", stop).once("close", stop);
   log(`repo-intel serves ${context.root.path} over stdio`);

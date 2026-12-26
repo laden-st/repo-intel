@@ -115,7 +115,8 @@ A resource over 1,000,000 characters is refused.
   is missing, or with `--offline`, the result is `{ "available": false, "reason": "…" }`. `verifiedCitations` in the
   answer exist in the index, `rejectedCitations` do not. That a citation exists does not prove the answer.
 - **Output:** `stdout` holds the protocol alone, apart from `--help`; everything else goes to `stderr`. Exit codes: 0 after the client has
-  gone or a signal, 1 if there is no index, 2 for wrong usage.
+  gone or a signal, 1 if there is no index, 2 for wrong usage, 130 after a signal while
+  it is already stopping, which then does not wait for anything.
 
 ## HTTP server
 

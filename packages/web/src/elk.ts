@@ -16,6 +16,8 @@ export function createElkWorker(): ElkWorker {
   let elk: ELK | undefined;
   /** Settles if the worker itself fails. ELK would wait for ever. */
   let failed: Promise<never> | undefined;
+  /** Ends the worker of `elk`. */
+  let terminate: (() => void) | undefined;
 
   function start(): ELK {
     const { promise, reject } = Promise.withResolvers<never>();
@@ -25,8 +27,17 @@ export function createElkWorker(): ElkWorker {
     return new ElkApi({
       workerFactory: () => {
         const worker = new Worker(workerUrl);
+        const started = Promise.withResolvers<void>();
+        // ELK sends something at once, and the worker answers it.
+        worker.addEventListener("message", () => started.resolve(), { once: true });
+        // Firefox 155 loses the whole tab if a worker has to end while it still reads its script. That happens
+        // when the filter is changed while the first graph is being arranged.
+        const end = (): void => void started.promise.then(() => worker.terminate());
+        terminate = end;
         worker.addEventListener("error", ({ message }) => {
-          stop();
+          started.resolve();
+          // Unless it was stopped already, and another one has taken its place.
+          if (terminate === end) stop();
           reject(new Error(`The layout worker failed: ${message}`));
         });
         return worker;
@@ -35,8 +46,8 @@ export function createElkWorker(): ElkWorker {
   }
 
   function stop(): void {
-    elk?.terminateWorker();
     elk = undefined;
+    terminate?.();
   }
 
   return {

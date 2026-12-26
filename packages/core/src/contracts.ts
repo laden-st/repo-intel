@@ -1,5 +1,9 @@
 import * as z from "zod";
 
+// Zod tries whether it may create functions from text. The policy of the web page forbids that, and a browser
+// reports each try as a violation. Before the first schema, because that is when Zod tries.
+if ("document" in globalThis) z.config({ jitless: true });
+
 /** Path relative to the repository root, always with `/` separators, never escaping the root. */
 export const RepoPathSchema = z
   .string()
