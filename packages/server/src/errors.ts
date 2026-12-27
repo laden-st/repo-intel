@@ -7,7 +7,7 @@ import {
 } from "@repo-intel/core";
 import { logInternalError, type Log } from "@repo-intel/mcp";
 import type { ErrorHandler } from "hono";
-import * as z from "zod";
+import type * as z from "zod";
 
 type Status = 400 | 403 | 404 | 409 | 413 | 500 | 503;
 

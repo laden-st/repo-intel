@@ -1,7 +1,7 @@
 import { render } from "@solidjs/web";
 
 import { App } from "./app.tsx";
-// oxlint-disable-next-line import/no-unassigned-import -- Vite takes the styles from here.
+
 import "./styles.css";
 
 const root = document.getElementById("root");

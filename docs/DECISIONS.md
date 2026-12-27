@@ -844,3 +844,23 @@
   a file with the number of a process, which means nothing in another container or after a restart; `serve --watch`: run both next to each other, readers see every update.
 - **Trade-off:** on Linux, one watch is needed for each directory, and the system limits their number (`fs.inotify.max_user_watches`). If there are not enough, `watch` ends with the error `ENOSPC`. In WSL2, changes below `/mnt` are not reported. After a second Ctrl+C the
   lock is free, although the process that scans may need a moment to end; SQLite keeps their writes apart. Whoever calls `scanRepo()` or `scanIsolated()` directly has to take care of the lock.
+
+## 45. Lint and format rules: what was taken from another project
+
+- **Decision:** from the configuration of a Next.js project, `oxlint` got the plugins `promise` and `jsx-a11y`, `consistent-type-imports` and an error for every `oxlint-disable` comment that is
+  not needed, and `oxfmt` got `sortImports` with its default groups. Our categories, all of them errors, the plugin `node` and `ignorePatterns` stay. No new dependency.
+- **Why:** they cost next to nothing: two fixes, and another order of imports in 18 files. `promise` and `jsx-a11y` have nothing to report with the options below, and are there for what comes. Warnings would not do: `oxlint` ends with 0, so CI would pass.
+- **Options:** imports of `*.css` need no comment. `promise/always-return` leaves out the last callback of a chain, whose result nobody uses. `control-has-associated-label` leaves out `<option>`, which can
+  have its text in `value`, on top of the elements that it leaves out by default; the option replaces that list, so it is repeated.
+- **Rejected alternatives:**
+  - `inline-type-imports`: Node.js strips `import { type A } from "./a.ts"` to an import without names, and still loads `a.ts`. `import type` is gone completely.
+  - `func-style`: ordinary functions are fine here; it wanted to change 628 of them.
+  - `singleQuote`: 167 files and 7,741 lines for another look, among them all that guard paths, git and the lock.
+  - `consistent-type-definitions`: 141 times `type` for `interface`, 25 of them in those files, and nothing found.
+  - `prefer-tag-over-role`: wants an `<img>` for the element that holds the graph, and an `<output>` for each `role="status"`. The end-to-end tests look for these roles.
+  - The plugins `react`, `nextjs` and `vitest`, for libraries that are not used here. All that `react` reported in our Solid code was wrong.
+- **Postponed:** rules that need types. They need `oxlint-tsgolint`, a new dependency. An older version of it, tried once, had 106 reports without those for `test()` of `node:test`, 28 of them outside of tests. The
+  most useful ones are the async listeners in `mcp/src/stdio.ts` and `server/src/run.ts`, whose promise nobody handles. Nothing in them is known to fail; if it did, the process would end with 1 and a stack trace.
+- **Trade-off:** a comment that describes a file needs an empty line before the first import, or it moves with that import. `sortImports` changes the order in which modules are loaded. None of those that
+  changed places depends on it: while they load, they only set constants. The one cycle of our own, `commonjs.ts`, `modules.ts` and `symbols.ts` in `core/src/ast`, was not changed. It is there only with type-only imports (`repo-intel cycles --include-type-only`),
+  because the way back to `commonjs.ts` is an `import type`, and none of the three calls another while it loads. The only import for its effect alone is `styles.css`.
