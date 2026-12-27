@@ -1,11 +1,19 @@
-# repo-intelligence
+# @laden-st/repo-intel
 
 Local, offline-first index of a TypeScript/JavaScript repository. It answers questions about the code from the
 command line, for MCP clients such as Claude Code or an editor, and in the browser.
 
 Needs Node.js 26.15.1 or newer, and about 500 MB for its dependencies. Install it with `--ignore-scripts`, with npm as well
 as with pnpm: two dependencies have scripts that are not needed, and on Linux one of them would download libraries for
-graphics cards. The command is called `repo-intel`:
+graphics cards.
+
+It is not published on npm yet, so it is installed from its `.tgz`. Once it is, `@laden-st/repo-intel` takes the place of the path:
+
+```sh
+npm install --global --ignore-scripts <path to the .tgz>
+```
+
+The command is called `repo-intel`:
 
 ```sh
 repo-intel index --repo <path>              # scan, then embed what is new

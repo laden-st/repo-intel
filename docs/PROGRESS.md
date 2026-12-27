@@ -3,9 +3,9 @@
 Where the work stands, so that any session can go on from here. Decisions belong in
 [DECISIONS.md](DECISIONS.md); this file is only about what is done, what is next and what is not known.
 
-**Now:** M5, the acceptance, is done on top of `7e0844b` (2026-12-27), and is committed. Before it: M0 (`d9ac70c`, `c9ee0a4`), M1 (`ea8b7d8`,
-`6f8e815`), M2 (`d56ae8c`, `dc577b3`), M3 (`b85bdde`), M4a (`700d337`) and M4b (`7e0844b`). No milestone is left. What a release still needs is in
-[Before a release](#before-a-release).
+**Now:** all milestones are done: M0 (`d9ac70c`, `c9ee0a4`), M1 (`ea8b7d8`, `6f8e815`), M2 (`d56ae8c`, `dc577b3`), M3 (`b85bdde`), M4a (`700d337`), M4b (`7e0844b`)
+and M5, the acceptance (`fdb6a62`, 2026-12-27). After them came the order of imports (`f0a84ce`), more lint rules (`3a4480b`, ADR 45), `--version` (`4e79855`), and on top of that `oxlint` and `oxfmt`
+before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metadata of the package (ADR 38). What a release still needs is in [Before a release](#before-a-release).
 
 ## Rules for every milestone
 
@@ -409,27 +409,30 @@ The final run went strictly one after the other.
 - **Nobody else has seen the fixes after the second review.** They are about 15 lines in `resolve.ts` and `workspace.ts`, with a test for each case. The comparison above was made after them.
 - With an installation, more is found than after a clone in a few cases (ADR 35), so two people can get different answers for those.
 - `watch` without a reader for stdout and stderr goes on until its next result, so for as long as nothing changes.
-- `commonjs.ts`, `modules.ts` and `symbols.ts` import each other, as `repo-intel cycles` says of this repository. It works, because nothing is called while they load.
+- `commonjs.ts`, `modules.ts` and `symbols.ts` import each other, but the way back to `commonjs.ts` is an `import type`. So there is no cycle at runtime, and `repo-intel cycles` shows it only with `--include-type-only` (ADR 45).
 - What was listed in M4b still holds, apart from the `EPIPE`.
 
 ## Before a release
 
-None of this has been checked. The first three need the owner.
+Apart from what is said to be done, none of this has been checked. The first three need the owner.
 
-| What                                | State                                                                                                                               |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Name `repo-intelligence` on npm** | Not looked up. Then take `private` out of the manifest that `packaging/build.ts` writes, by hand, and publish `dist/npm`            |
-| **A GitHub remote and CI**          | The workflow has never run, and `actionlint` neither: `strace` and `playwright install --with-deps` on the runner, all of macOS     |
-| **A real language model**           | `explain_with_llm` was only tried with a service on `127.0.0.1`; a real one needs a key of the owner, and goes over HTTPS           |
-| macOS                               | Nothing at all: FSEvents in `watch`, signals, names that differ in case, links to a network path                                    |
-| Safari, released Firefox and Edge   | Tried were WebKit, Firefox and Chromium of Playwright, and the browser in the Claude app. A browser on Linux was not                |
-| A screen reader                     | Names and roles are there, but nobody has listened to the page. The graph is a canvas; the list next to it has the same files       |
-| Claude Code or an editor as client  | Tried with the client library of the MCP SDK, over stdio and HTTP                                                                   |
-| Yarn and Bun                        | Their links were made by hand; a real installation, and a real project with Plug'n'Play, were not tried                             |
-| Downloading the model               | Tried with the model in the cache. The installed package has not downloaded it itself                                               |
-| Large repositories                  | `diff` and `watch` in one with thousands of files, too few inotify watches, a real network share                                    |
-| A global installation               | `npm install` and `pnpm add` into a directory work. `--global` was not run, to leave the machine as it is                           |
-| `--version`                         | There is no such option; the version is in `/api/health` and in the answer of the MCP server. A wish of the review, not of the plan |
+| What                               | State                                                                                                                             |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **`@laden-st/repo-intel` on npm**  | The name is chosen and was free on 2026-12-27, and the organization `laden-st` is there (ADR 38). Nothing is published, see below |
+| **A GitHub remote and CI**         | The workflow has never run, and `actionlint` neither: `strace` and `playwright install --with-deps` on the runner, all of macOS   |
+| **A real language model**          | `explain_with_llm` was only tried with a service on `127.0.0.1`; a real one needs a key of the owner, and goes over HTTPS         |
+| macOS                              | Nothing at all: FSEvents in `watch`, signals, names that differ in case, links to a network path                                  |
+| Safari, released Firefox and Edge  | Tried were WebKit, Firefox and Chromium of Playwright, and the browser in the Claude app. A browser on Linux was not              |
+| A screen reader                    | Names and roles are there, but nobody has listened to the page. The graph is a canvas; the list next to it has the same files     |
+| Claude Code or an editor as client | Tried with the client library of the MCP SDK, over stdio and HTTP                                                                 |
+| Yarn and Bun                       | Their links were made by hand; a real installation, and a real project with Plug'n'Play, were not tried                           |
+| Downloading the model              | Tried with the model in the cache. The installed package has not downloaded it itself                                             |
+| Large repositories                 | `diff` and `watch` in one with thousands of files, too few inotify watches, a real network share                                  |
+| A global installation              | `npm install` and `pnpm add` into a directory work. `--global` was not run, to leave the machine as it is                         |
+| `--version`                        | Done in `4e79855`: `repo-intel --version` or `-V`, instead of a command. `pnpm test:package` asks the installed package for it    |
+
+To publish the package: create the repository `github.com/laden-st/repo-intel`, which the manifest names (it answered 404 without a login on 2026-12-27); take "not published yet" out of `README.md` and
+`packaging/README.md`; then take `private` out of the manifest that `packaging/build.ts` writes, by hand, and publish `dist/npm`. Until then, `private: true` stays.
 
 ## What the planning phase found
 
@@ -498,10 +501,10 @@ command on. No agents otherwise.
 
 ## Decisions of the owner
 
-| Needed   | Question                                              | Recommendation                                     |
-| -------- | ----------------------------------------------------- | -------------------------------------------------- |
-| any time | Will there be a GitHub remote?                        | Without one, the workflow and macOS stay untested  |
-| any time | Is the package to be published, and is its name free? | Look it up first; then take out `private`, by hand |
+| Needed   | Question                       | Recommendation                                                                                       |
+| -------- | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| any time | Will there be a GitHub remote? | Without one, the workflow and macOS stay untested                                                    |
+| any time | When is the package published? | The name is settled, see [Before a release](#before-a-release); `private` is taken out last, by hand |
 
 ## Open risks
 

@@ -43,7 +43,7 @@ before(
     writeFileSync(join(directory, "package.json"), '{ "private": true }\n');
     // What was downloaded for this repository is enough. The scripts of two dependencies are not needed.
     await pnpm(directory, `add --prefer-offline --ignore-scripts "${tarball}"`);
-    installed = join(directory, "node_modules/repo-intelligence");
+    installed = join(directory, "node_modules/@laden-st/repo-intel");
     main = join(installed, "lib/cli/src/index.js");
   },
   { timeout: 300_000 },
@@ -69,6 +69,12 @@ test("the package holds JavaScript, the page and the licenses, and no source or 
   for (const author of ["Engelschall", "Gaetan Renaudeau", "Koen Bok"]) {
     assert.ok(script.includes(author), `the notice of ${author} is in the page`);
   }
+});
+
+test("--version and -V tell the version of the installed package", LIMIT, async () => {
+  const { version } = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
+  const answers = await Promise.all([cli("--version"), cli("-V")]);
+  for (const { stdout } of answers) assert.equal(stdout, `repo-intel ${version}\n`);
 });
 
 test("index, search and the command itself work", LIMIT, async (t) => {

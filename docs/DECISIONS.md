@@ -694,10 +694,13 @@
 
 ## 38. One package is published, built by `tsc` and a script
 
-- **Decision:** `repo-intelligence` holds all of it, with `repo-intel` as its only command and nothing to import. `packaging/build.ts`
+- **Decision:** `@laden-st/repo-intel` holds all of it, with `repo-intel` as its only command and nothing to import. `packaging/build.ts`
   makes it in `dist/npm`: `tsc` with `rootDir: packages` writes `lib/core`, `lib/mcp`, `lib/server` and `lib/cli`, the built page goes to
   `lib/web/dist`, and `"@repo-intel/core"` becomes the path of its file. The directories lie to each other as in `packages`, so the same
   code finds the page and the process that scans in both. The script parses every file again and fails if an import leads nowhere.
+- **Name:** it was `repo-intelligence` until 2026-12-27, and never published. npm knows no package of that name, nor `repo-intel`, but `@metaframelabs/repo-intelligence` and `@ekaone/repo-intel` are there
+  for a similar purpose, and `repointel` differs from `repo-intel` only in the hyphen. In the scope of the organization `laden-st`, which belongs to the owner, the name of the command can stay the
+  name of the package. The packages in this repository keep the scope `@repo-intel`; none of them is published on its own. `publishConfig.access` is `public`, because npm takes a package with a scope for a private one.
 - **Versions:** the dependencies have the exact versions that are installed here. An installation does not see our lockfile, and the
   checks in front of `oxc-resolver` were made for one version (see 11). `VERSION` in `core/src/version.ts` is the only place for our own.
 - **Licenses:** ours is MIT. `THIRD_PARTY_NOTICES` is made by the build and has every library that is in the page, as Vite reports it, Tailwind,
@@ -706,14 +709,15 @@
   with a license that nobody has looked at.
 - **Why:** nobody wants the core without the program so far, and five packages would have to be published in step. `tsc` is
   there already, and stack traces stay readable. Without an explicit `rootDir` it wrote next to the sources.
-- **`private: true`** stays in the manifest, so that nobody publishes by mistake. `pnpm pack` does not mind.
+- **`private: true`** stays in the manifest until the release, so that nobody publishes by mistake. `pnpm pack` does not mind.
 - **Rejected alternatives:** a bundler for the code of Node.js, which would have to leave out three native libraries and
   `child.ts`; the root as the package, with a second list of all dependencies; `bundledDependencies`, which would put packages into
   `node_modules` of the package.
 - **Trade-off:** an installation needs about 500 MB, most of it for the ONNX runtime, which comes for all systems and once more for
   browsers. `onnxruntime-node` and `protobufjs` have install scripts that are not needed; on Linux the first would download
   CUDA. `allowBuilds` forbids both here, but that does not hold where the package is installed, so the README asks for
-  `--ignore-scripts`. With exact versions, a fix in a dependency needs a new version of ours.
+  `--ignore-scripts`. With exact versions, a fix in a dependency needs a new version of ours. Both of the packages named above also
+  have a command `repo-intel`, so npm installs only one of the three globally.
 
 ## 39. `serve --ui` serves the page from a fixed list
 

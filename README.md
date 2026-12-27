@@ -56,11 +56,11 @@ macOS, and the browsers on Linux.
 
 ```sh
 pnpm build
-cd dist/npm && pnpm pack                                        # repo-intelligence-0.1.0.tgz
+cd dist/npm && pnpm pack                                        # laden-st-repo-intel-0.1.0.tgz
 npm install --global --ignore-scripts <path to the .tgz>        # then: repo-intel --help
 ```
 
-The package is called `repo-intelligence` and the command `repo-intel`. An installation takes about 500 MB, most of it for the
+The package is called `@laden-st/repo-intel` and the command `repo-intel`. An installation takes about 500 MB, most of it for the
 runtime of the embedding model. Two dependencies have install scripts that are not needed, hence `--ignore-scripts`: on Linux, one of
 them would download libraries for graphics cards, and pnpm reports both as an error.
 

@@ -35,6 +35,9 @@ const CYTOSCAPE = {
 Further notices are in lib/web/dist/assets/index.js, next to the code that they are for.`,
 };
 const SCOPE = "@repo-intel/";
+/** The name on npm (ADR 38). The packages in this repository and the command have names of their own. */
+const NAME = "@laden-st/repo-intel";
+const REPOSITORY = "https://github.com/laden-st/repo-intel";
 
 interface Manifest {
   version: string;
@@ -68,16 +71,33 @@ for (const file of ["LICENSE", "packaging/README.md"]) {
   cpSync(join(ROOT, file), join(OUTPUT, file.replace("packaging/", "")));
 }
 writeFileSync(join(OUTPUT, "package.json"), `${JSON.stringify(createManifest(), null, 2)}\n`);
-process.stdout.write(`Built repo-intelligence ${VERSION} in ${OUTPUT}\n`);
+process.stdout.write(`Built ${NAME} ${VERSION} in ${OUTPUT}\n`);
 
 function createManifest() {
   return {
-    name: "repo-intelligence",
+    name: NAME,
     version: VERSION,
     description: "Local, offline-first index of a TypeScript/JavaScript repository",
+    keywords: [
+      "typescript",
+      "javascript",
+      "code-search",
+      "semantic-search",
+      "dependency-graph",
+      "impact-analysis",
+      "mcp",
+      "cli",
+    ],
+    homepage: `${REPOSITORY}#readme`,
+    bugs: { url: `${REPOSITORY}/issues` },
+    // Written as npm does it itself. To publish from GitHub, it has to be exactly the repository there.
+    repository: { type: "git", url: `git+${REPOSITORY}.git` },
+    author: "Aliaksandr Tseliuk",
+    license: "MIT",
     // To publish it, someone has to take this out on purpose.
     private: true,
-    license: "MIT",
+    // Without this, npm takes a package with a scope for a private one.
+    publishConfig: { access: "public" },
     type: "module",
     bin: { "repo-intel": "lib/cli/src/index.js" },
     // A program, not a library: nothing in it can be imported.
@@ -180,7 +200,7 @@ Its source code is available under the same license from
   https://github.com/kieler/elkjs/tree/${elk.version}
 and that of the Eclipse Layout Kernel, which it is made from, from
   https://github.com/eclipse-elk/elk
-The MIT license of repo-intelligence does not apply to it. Its contributors give no warranty and take
+The MIT license of ${NAME} does not apply to it. Its contributors give no warranty and take
 no liability, as sections 5 and 6 of that license say.
 
 ${sections.join("\n")}`;
