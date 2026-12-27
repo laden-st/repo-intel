@@ -1,0 +1,4 @@
+#!/bin/sh
+# The same as `pnpm lint`, before every commit. Not through pnpm, which refuses an older Node.js: git takes the one
+# that it finds first in PATH, and both programs run with that too.
+node_modules/.bin/oxlint && node_modules/.bin/oxfmt --check

@@ -5,6 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks || exit 0",
     "typecheck": "pnpm -r run typecheck && tsc -p packaging && tsc -p fixtures/sample-ts-repo",
     "lint": "oxlint && oxfmt --check",
     "format": "oxfmt",

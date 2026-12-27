@@ -864,3 +864,13 @@
 - **Trade-off:** a comment that describes a file needs an empty line before the first import, or it moves with that import. `sortImports` changes the order in which modules are loaded. None of those that
   changed places depends on it: while they load, they only set constants. The one cycle of our own, `commonjs.ts`, `modules.ts` and `symbols.ts` in `core/src/ast`, was not changed. It is there only with type-only imports (`repo-intel cycles --include-type-only`),
   because the way back to `commonjs.ts` is an `import type`, and none of the three calls another while it loads. The only import for its effect alone is `styles.css`.
+
+## 46. `oxlint` and `oxfmt` run before every commit
+
+- **Decision:** `.githooks/pre-commit` runs `oxlint` and `oxfmt --check` for the whole repository, and there is no commit if one of them finds something. The script `prepare`, which `pnpm install` runs, sets
+  `core.hooksPath` of this repository to `.githooks`. Where there is no git repository, git says so and the installation goes on.
+- **Why:** `f0a84ce` was committed with a file that `oxfmt --check` refuses. Both together take less than 2 s, so there is no need to look only at what has changed.
+- **Not through pnpm:** `pnpm lint` ends with an error if Node.js is older than `engines` asks for, and git takes the one that it finds first in `PATH`. The two programs were tried with 22.23.2, 24.18.0 and 26.15.1.
+- **Rejected alternatives:** `husky` and `lint-staged`, two dependencies for one line of shell; to format in the hook and add the result to the commit, which would also add what someone left out of it on purpose;
+  type checks and tests, which take too long for every commit and run in CI.
+- **Trade-off:** the files in the working tree are checked, not what is staged. They differ if only a part of a file is added, and then only CI sees it. `git commit --no-verify` goes around the hook. `core.hooksPath` replaces `.git/hooks`.

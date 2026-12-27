@@ -19,6 +19,9 @@ node -v          # must print v26.15.1 or newer; with nvm: nvm use 26.15.1
 pnpm install
 ```
 
+`pnpm install` also makes git run `oxlint` and `oxfmt --check` before every commit (`.githooks/pre-commit`). If one of them finds something, there is
+no commit; `pnpm format` repairs the format. If there was nothing left to install, `pnpm run prepare` does it by itself.
+
 Only the web UI has to be built before it can be used, with `pnpm build`. Node runs all other `.ts` files directly.
 
 | Command             | What it does                                                                                       |
@@ -391,6 +394,7 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 | `packages/core/test/processes.ts`         | Starts programs for tests that send signals; `waitUntil()`                                               |
 | `packages/core/test/link-cases.ts`        | Links that lead outside, for the tests with the pipe and with `strace`                                   |
 | `fixtures/sample-ts-repo/`                | Small project full of traps, described in its [README](fixtures/sample-ts-repo/README.md)                |
+| `.githooks/pre-commit`                    | Runs `oxlint` and `oxfmt --check` before every commit                                                    |
 | `packaging/build.ts`                      | Makes the package in `dist/npm`: JavaScript, the page, manifest and licenses                             |
 | `packaging/package.test.ts`               | Installs the package and runs it                                                                         |
 | `packaging/README.md`                     | The README of the package                                                                                |
