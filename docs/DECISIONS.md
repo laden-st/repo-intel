@@ -873,7 +873,7 @@
 
 - **Decision:** `.githooks/pre-commit` runs `oxlint` and `oxfmt --check` for the whole repository, and there is no commit if one of them finds something. The script `prepare`, which `pnpm install` runs, sets
   `core.hooksPath` of this repository to `.githooks`. Where there is no git repository, git says so and the installation goes on.
-- **Why:** `f0a84ce` was committed with a file that `oxfmt --check` refuses. Both together take less than 2 s, so there is no need to look only at what has changed.
+- **Why:** `bd0837d` was committed with a file that `oxfmt --check` refuses. Both together take less than 2 s, so there is no need to look only at what has changed.
 - **Not through pnpm:** `pnpm lint` ends with an error if Node.js is older than `engines` asks for, and git takes the one that it finds first in `PATH`. The two programs were tried with 22.23.2, 24.18.0 and 26.15.1.
 - **Rejected alternatives:** `husky` and `lint-staged`, two dependencies for one line of shell; to format in the hook and add the result to the commit, which would also add what someone left out of it on purpose;
   type checks and tests, which take too long for every commit and run in CI.

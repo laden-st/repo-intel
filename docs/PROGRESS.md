@@ -3,8 +3,8 @@
 Where the work stands, so that any session can go on from here. Decisions belong in
 [DECISIONS.md](DECISIONS.md); this file is only about what is done, what is next and what is not known.
 
-**Now:** all milestones are done: M0 (`d9ac70c`, `c9ee0a4`), M1 (`ea8b7d8`, `6f8e815`), M2 (`d56ae8c`, `dc577b3`), M3 (`b85bdde`), M4a (`700d337`), M4b (`7e0844b`)
-and M5, the acceptance (`fdb6a62`, 2026-12-27). After them came the order of imports (`f0a84ce`), more lint rules (`3a4480b`, ADR 45), `--version` (`4e79855`), and on top of that `oxlint` and `oxfmt`
+**Now:** all milestones are done: M0 (`4dcb31e`, `978472c`), M1 (`1e618d4`, `b1068f8`), M2 (`9dab3cb`, `4d314da`), M3 (`b2972ed`), M4a (`f38af77`), M4b (`cf3734f`)
+and M5, the acceptance (`3758c2e`, 2026-12-27). After them came the order of imports (`bd0837d`), more lint rules (`aa7504e`, ADR 45), `--version` (`fe3f744`), and on top of that `oxlint` and `oxfmt`
 before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metadata of the package (ADR 38). What a release still needs is in [Before a release](#before-a-release).
 
 ## Rules for every milestone
@@ -23,7 +23,7 @@ before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metada
 
 ## M0: done
 
-Slice 7D-1 with its fixes, and small debts, on top of `742385b`. No remote.
+Slice 7D-1 with its fixes, and small debts, on top of `acfce25`. No remote.
 
 | Check                              | Result                                                                                                      |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -65,7 +65,7 @@ do with an entry leading outside work again, and so does `references: [{ "path":
 
 ## M1: done
 
-On top of `75bd10d`, committed as `ea8b7d8` (links) and `6f8e815` (port). No remote.
+On top of `bdfa960`, committed as `1e618d4` (links) and `b1068f8` (port). No remote.
 
 | Check                              | Result                                                                                                      |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -128,7 +128,7 @@ a repository on a network share.
 
 ## M2: done
 
-On top of `6f8e815`, committed as `d56ae8c` and `dc577b3`. No remote, so the workflow has never run.
+On top of `b1068f8`, committed as `9dab3cb` and `4d314da`. No remote, so the workflow has never run.
 
 | Check                              | Windows 10                                                                    | Linux (WSL2, Ubuntu 26.04)                                                              |
 | ---------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -199,7 +199,7 @@ Windows; a released Firefox, and Safari; a real language model, or one behind HT
 
 ## M3: done
 
-On top of `dc577b3`. The owner chose the name `repo-intelligence` (the command stays `repo-intel`), the MIT license, and that the old entry
+On top of `4d314da`. The owner chose the name `repo-intelligence` (the command stays `repo-intel`), the MIT license, and that the old entry
 points go away. Version 0.1.0, `private: true`.
 
 | Check                                  | Windows 10                                                       | Linux (WSL2, Ubuntu 26.04)                                    |
@@ -259,7 +259,7 @@ has still never run. The package on macOS. A real MCP client, such as Claude Cod
 
 ## M4a: done
 
-On top of `b85bdde`. One change of `INDEXER_VERSION`, to `"6"`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
+On top of `b2972ed`. One change of `INDEXER_VERSION`, to `"6"`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
 
 | Check                                  | Windows 10                                                                        | Linux (WSL2, Ubuntu 26.04)                                              |
 | -------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
@@ -295,7 +295,7 @@ Alone, all 15 tests of its file pass. Nothing in `scan/` was changed.
 `web/src/components/{graph-canvas,graph-view,inspector}.tsx`, `web/test/graph`, `web/e2e/scenarios`; `README.md`, ADR 10, 11, 12, 14, 33, and 40 and 41, which are new.
 
 **Tried on real code:** 525 installed CommonJS files were loaded and compared with what was found in them: 2046 names, none that is not there at runtime. 3720 other names were not found,
-for example those that compilers write with `Object.defineProperty`, and those in wrappers such as UMD. The second review compared 900 generated ES modules and 1213 ordinary repositories with `b85bdde`: the same rows, chains and aliases.
+for example those that compilers write with `Object.defineProperty`, and those in wrappers such as UMD. The second review compared 900 generated ES modules and 1213 ordinary repositories with `b2972ed`: the same rows, chains and aliases.
 
 **Weak spots**
 
@@ -311,7 +311,7 @@ for example those that compilers write with `Object.defineProperty`, and those i
 
 ## M4b: done
 
-On top of `700d337`, committed as `7e0844b`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
+On top of `f38af77`, committed as `cf3734f`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
 **`INDEXER_VERSION` went from `"6"` to `"7"`,** only because of the fixes in `commonjs.ts` below: the next `index` parses every file once, and keeps the embeddings.
 
 | Check                                  | Windows 10                                                        | Linux (WSL2, Ubuntu 26.04)                                                                       |
@@ -367,7 +367,7 @@ compared with what is found in them: 4220 names, none that is not there at runti
 
 ## M5: done
 
-On top of `7e0844b`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
+On top of `cf3734f`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
 **`INDEXER_VERSION` went from `"7"` to `"8"`,** because some imports in monorepos lead somewhere else now, see below: the next `index` parses every file once, and keeps the embeddings.
 
 | Check                                  | Windows 10                                             | Linux (WSL2, Ubuntu 26.04)                             |
@@ -388,7 +388,7 @@ The final run went strictly one after the other.
 - **HTTP:** every route says the same as the command line; errors, foreign `Host` and `Origin`, a taken port, the page and its files. **MCP:** all tools and resources in both protocols, over HTTP and stdio, also with `repo-intel` from `PATH`, which is a `.cmd` file on Windows, and with a language model service on `127.0.0.1`.
 - **On Windows only:** the real embedding model, also with `watch`; Ctrl+C in a real console (sent with `GenerateConsoleCtrlEvent`), which ended `index` with 130, and `watch` and `serve` with 0; the page with this repository, by hand. The last two were tried before the last changes in the resolver, the rest after them.
 - **Monorepos** of npm and pnpm, really installed (offline, without scripts), and of Yarn and Bun, whose links were made by hand, since neither is on this machine: the same targets after a clone, installed and built.
-- **`diff` in this repository:** 0.8 s for 189 files, also with `--base 700d337`, where it lists the same number of files as git (43). One run each.
+- **`diff` in this repository:** 0.8 s for 189 files, also with `--base f38af77`, where it lists the same number of files as git (43). One run each.
 
 **What was found, and is closed**
 
@@ -402,7 +402,7 @@ The final run went strictly one after the other.
 **Changed files:** `core/src/ast/{indexer,resolve,workspace}.ts`, `core/src/search/embedder.ts`, `cli/src/{output,run}.ts`, `server/src/app.ts`, the tests `core/test/{embed,workspace}`, `cli/test/programs`, `server/test/api` and
 `packaging/package.test.ts` (`watch`, `diff` and `repo-intel.json` in the installed package), `README.md`, ADR 22, 35 and 37, this file.
 
-**Compared with `7e0844b`:** 48 generated monorepos, not installed, installed, or installed and built, about 15,000 imports with the old and the new code. 264 lead to `src/index.ts` now instead of the `index` next to the `package.json`; all others are the same. This repository: 933 imports, no difference.
+**Compared with `cf3734f`:** 48 generated monorepos, not installed, installed, or installed and built, about 15,000 imports with the old and the new code. 264 lead to `src/index.ts` now instead of the `index` next to the `package.json`; all others are the same. This repository: 933 imports, no difference.
 
 **Weak spots**
 
@@ -429,7 +429,7 @@ Apart from what is said to be done, none of this has been checked. The first thr
 | Downloading the model              | Tried with the model in the cache. The installed package has not downloaded it itself                                             |
 | Large repositories                 | `diff` and `watch` in one with thousands of files, too few inotify watches, a real network share                                  |
 | A global installation              | `npm install` and `pnpm add` into a directory work. `--global` was not run, to leave the machine as it is                         |
-| `--version`                        | Done in `4e79855`: `repo-intel --version` or `-V`, instead of a command. `pnpm test:package` asks the installed package for it    |
+| `--version`                        | Done in `fe3f744`: `repo-intel --version` or `-V`, instead of a command. `pnpm test:package` asks the installed package for it    |
 
 To publish the package: create the repository `github.com/laden-st/repo-intel`, which the manifest names (it answered 404 without a login on 2026-12-27); take "not published yet" out of `README.md` and
 `packaging/README.md`; then take `private` out of the manifest that `packaging/build.ts` writes, by hand, and publish `dist/npm`. Until then, `private: true` stays.
