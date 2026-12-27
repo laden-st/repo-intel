@@ -19,7 +19,7 @@ before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metada
 - The tests for a change are run once, the full suite once at the end of a milestone. No benchmarks and no comparisons of
   old and new unless the owner asks.
 - A milestone ends with: `pnpm typecheck`, `pnpm lint`, `pnpm test`, its own evidence, the docs, an update of
-  this file with what is weak and what could not be checked, and a handoff as described in `CLAUDE.md`.
+  this file with what is weak and what could not be checked, and a handoff for the next session.
 
 ## M0: done
 
@@ -33,7 +33,7 @@ Slice 7D-1 with its fixes, and small debts, on top of `742385b`. No remote.
 
 **Changed files:** in `packages/core/src` `ast/resolve.ts`, `ast/package-entry.ts`, `ast/indexer.ts`, `db/location.ts` and
 `scan/journal.ts`; in `packages/core/test` `resolve`, `workspace` and `parse`; `packages/cli/test/index.test.ts`; `README.md`;
-ADR 10, 11 and 24; this file. `CLAUDE.md` was changed by the owner.
+ADR 10, 11 and 24; this file.
 
 What was open to a hostile repository and is closed now. Each has a test that failed before, with visits to a local pipe
 or a file outside that the resolver found:

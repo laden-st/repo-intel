@@ -9,5 +9,8 @@ coverage/
 .repo-intel/
 .env*
 
+# Rules for a coding agent, only on the machine of whoever uses one.
+CLAUDE.md
+
 # The fixture ships fake .env files on purpose: the scanner must reject them.
 !fixtures/**/.env*
