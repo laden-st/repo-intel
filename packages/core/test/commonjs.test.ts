@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
 import { parseFile } from "../src/ast/parse.ts";
-import { chunkFile } from "../src/search/chunk.ts";
 import {
   findSymbols,
   getIndexStatus,
@@ -11,6 +10,7 @@ import {
   searchCode,
   type Database,
 } from "../src/index.ts";
+import { chunkFile } from "../src/search/chunk.ts";
 import { createRepo, indexRepo } from "./helpers.ts";
 
 const WHOLE = "module.exports";

@@ -8,9 +8,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { BrowserType, Page } from "playwright";
 import { preview } from "vite";
 
-import { startTestServer } from "../../server/test/helpers.ts";
 import type { RunningServer } from "../../server/src/serve.ts";
 import { readUi } from "../../server/src/ui.ts";
+import { startTestServer } from "../../server/test/helpers.ts";
 
 const WEB = join(import.meta.dirname, "..");
 const DEADLINE_MS = 15_000;

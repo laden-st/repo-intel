@@ -26,7 +26,6 @@ import {
 } from "@repo-intel/core";
 
 import type { QueryCommand } from "../args.ts";
-
 import { writeJson, writeText } from "../output.ts";
 
 /** The commands that only read the index and need no model. */

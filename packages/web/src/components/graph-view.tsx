@@ -2,6 +2,7 @@ import type { DependencyGraph, ImportCycle } from "@repo-intel/core/contracts";
 import { createMemo, createSignal, For, isPending, latest, onSettled, Show } from "solid-js";
 
 import { api } from "../api.ts";
+import { toErrorText } from "../lib/errors.ts";
 import {
   createDrawing,
   fitGraph,
@@ -17,7 +18,6 @@ import {
   type Part,
 } from "../lib/graph.ts";
 import { count, DRAW_LIMIT, planLayout, type LayoutChoice } from "../lib/layout.ts";
-import { toErrorText } from "../lib/errors.ts";
 import { load } from "../load.ts";
 import { GraphCanvas, NO_MARKS, type Marks } from "./graph-canvas.tsx";
 import { Inspector, type Impact } from "./inspector.tsx";

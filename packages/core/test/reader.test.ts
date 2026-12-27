@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { withSnapshot } from "../src/db/transaction.ts";
 import {
   createCoreIndexer,
   getIndexStatus,
@@ -11,7 +12,6 @@ import {
   openRepoRoot,
   scanRepo,
 } from "../src/index.ts";
-import { withSnapshot } from "../src/db/transaction.ts";
 import { createRepo, createTempDirectory, onCleanup, writeRepoFile } from "./helpers.ts";
 
 /** An index of a repository with one file, and a function that adds files to both. */

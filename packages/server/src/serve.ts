@@ -1,8 +1,8 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import type { RepoIntelContext } from "@repo-intel/mcp";
 import { serve } from "@hono/node-server";
+import type { RepoIntelContext } from "@repo-intel/mcp";
 
 import { createApp } from "./app.ts";
 import type { Ui } from "./ui.ts";

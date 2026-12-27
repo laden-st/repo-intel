@@ -21,6 +21,7 @@ import {
   toImpactClasses,
   toNodeId,
 } from "../src/lib/graph.ts";
+import type { Size } from "../src/lib/graph.ts";
 import {
   countForceSteps,
   DRAW_LIMIT,
@@ -30,7 +31,6 @@ import {
   toElkGraph,
   toPositions,
 } from "../src/lib/layout.ts";
-import type { Size } from "../src/lib/graph.ts";
 
 const file = (path: string, language: "typescript" | null = "typescript") => ({ path, language });
 const edge = (from: string, to: string, isTypeOnly = false) => ({

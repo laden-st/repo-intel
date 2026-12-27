@@ -9,6 +9,7 @@ import { text } from "node:stream/consumers";
 import { before, test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
+import { VERSION } from "../packages/core/src/version.ts";
 import { createGitRepo } from "../packages/core/test/git-repo.ts";
 import {
   copyFixture,
@@ -18,7 +19,6 @@ import {
   writeRepoFile,
 } from "../packages/core/test/helpers.ts";
 import { waitUntil } from "../packages/core/test/processes.ts";
-import { VERSION } from "../packages/core/src/version.ts";
 import { UI_FILES } from "../packages/server/src/ui.ts";
 import { send } from "../packages/server/test/helpers.ts";
 

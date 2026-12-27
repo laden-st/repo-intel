@@ -1,3 +1,4 @@
+import { createMcpHandler } from "@modelcontextprotocol/server";
 import {
   findImportCycles,
   findSymbols,
@@ -15,7 +16,6 @@ import {
   type IndexResult,
 } from "@repo-intel/core";
 import { createRepoIntelMcpServer, searchIndex, type RepoIntelContext } from "@repo-intel/mcp";
-import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import * as z from "zod";

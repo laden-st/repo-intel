@@ -17,8 +17,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { PROJECT_CONFIG } from "../src/fs/config.ts";
 import { lockIndex } from "../src/db/lock.ts";
+import { PROJECT_CONFIG } from "../src/fs/config.ts";
 import {
   locateIndex,
   openExistingIndex,

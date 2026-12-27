@@ -16,6 +16,7 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { MAX_CONFIG_BYTES } from "../src/fs/policy.ts";
 import {
   createCoreIndexer,
   getIndexStatus,
@@ -29,7 +30,6 @@ import {
   searchCode,
   type ScanResult,
 } from "../src/index.ts";
-import { MAX_CONFIG_BYTES } from "../src/fs/policy.ts";
 import {
   ageFiles,
   copyFixture,

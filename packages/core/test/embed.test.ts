@@ -5,7 +5,6 @@ import { test, type TestContext } from "node:test";
 
 import { withTransaction } from "../src/db/transaction.ts";
 import { resetVectorTable } from "../src/db/vector.ts";
-import { describeProgress } from "../src/scan/update.ts";
 import {
   createCoreIndexer,
   createTransformersEmbedder,
@@ -18,6 +17,7 @@ import {
   type Database,
   type Embedder,
 } from "../src/index.ts";
+import { describeProgress } from "../src/scan/update.ts";
 import {
   copyFixture,
   createFakeEmbedder,

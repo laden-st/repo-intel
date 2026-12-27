@@ -1,3 +1,4 @@
+import { McpServer, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import {
   ExplainResultSchema,
   ExportResolutionSchema,
@@ -21,7 +22,6 @@ import {
   VERSION,
   type TraceResult,
 } from "@repo-intel/core";
-import { McpServer, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import * as z from "zod";
 
 import { searchIndex, type RepoIntelContext } from "./context.ts";

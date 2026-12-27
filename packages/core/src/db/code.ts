@@ -1,6 +1,6 @@
+import type { ParsedImport } from "../ast/modules.ts";
 import type { ParsedFile } from "../ast/parse.ts";
 import type { ResolvedImport } from "../ast/resolve.ts";
-import type { ParsedImport } from "../ast/modules.ts";
 import { ImportKindSchema, type ImportKind } from "../contracts.ts";
 import type { Database } from "./sqlite.ts";
 

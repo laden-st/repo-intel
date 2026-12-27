@@ -4,8 +4,8 @@ import { basename, dirname, posix } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { IndexResult, ScanResult } from "../contracts.ts";
-import { IndexBusyError } from "../db/lock.ts";
 import { locateIndex } from "../db/location.ts";
+import { IndexBusyError } from "../db/lock.ts";
 import { relativeInside, type RepoRoot } from "../fs/paths.ts";
 import { InterruptedError } from "./isolated.ts";
 import { SCAN_DIRECTORY_PREFIX } from "./temporary.ts";
