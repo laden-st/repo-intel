@@ -9,14 +9,18 @@ graphics cards. The command is called `repo-intel`:
 
 ```sh
 repo-intel index --repo <path>              # scan, then embed what is new
+repo-intel watch --repo <path>              # the same after every change, until Ctrl+C
 repo-intel search "user name" --repo <path>
+repo-intel diff --base main --repo <path>   # what the changes of a branch can affect
 repo-intel serve --ui --repo <path>         # http://127.0.0.1:4783
 repo-intel --help                           # everything else
 ```
 
-- **The index** is `<path>/.repo-intel/index.db` and holds the source code of the repository. Only `index`, and the
-  button Reindex in the web UI, change it.
-- **The network:** `index` downloads an embedding model of about 23 MB from huggingface.co on first use, to search
+- **The index** is `<path>/.repo-intel/index.db` and holds the source code of the repository. Only `index`, `watch` and the
+  button Reindex in the web UI change it.
+- **An optional `repo-intel.json`** at the root of a repository leaves out files, and can do nothing else:
+  `{ "exclude": ["packages/legacy/"] }`, with the patterns of `.gitignore`.
+- **The network:** `index` and `watch` download an embedding model of about 23 MB from huggingface.co on first use, to search
   by meaning. `search` does it too, if the index has embeddings and the model is not there. `--no-vectors` does without.
   Nothing else uses the network, except for the MCP tool `explain_with_llm`,
   which needs a key of yours: see `repo-intel mcp --help`.

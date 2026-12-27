@@ -1,5 +1,8 @@
 import { escapeControls } from "@repo-intel/core";
 
+/** What shells return for a program that Ctrl+C has ended. */
+export const EXIT_INTERRUPTED = 130;
+
 /** Schemas of `@repo-intel/core`. */
 interface Schema<T> {
   parse(value: unknown): T;
@@ -17,6 +20,11 @@ export function endWithReader(): void {
 export function writeJson<T>(schema: Schema<T>, value: T): void {
   // Escaped like this, a character is the same for whoever parses the JSON.
   process.stdout.write(escapeControls(`${JSON.stringify(schema.parse(value), null, 2)}\n`));
+}
+
+/** The same on one line, for a command with several results. */
+export function writeJsonLine<T>(schema: Schema<T>, value: T): void {
+  process.stdout.write(escapeControls(`${JSON.stringify(schema.parse(value))}\n`));
 }
 
 /** Writes a result for people. */

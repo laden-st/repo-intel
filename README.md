@@ -3,8 +3,8 @@
 Local, offline-first index of a TypeScript/JavaScript repository, meant to answer questions about
 its code from a CLI, an MCP server and a web UI.
 
-**Status:** the `repo-intel` command line scans a repository, answers questions about its imports, exports
-and symbols, and searches the code by text and, if wanted, by meaning. `repo-intel mcp` and
+**Status:** the `repo-intel` command line scans a repository, once or after every change, answers questions about its imports, exports
+and symbols, lists what the changes since a commit can affect, and searches the code by text and, if wanted, by meaning. `repo-intel mcp` and
 `repo-intel serve` answer the same questions for MCP clients and over HTTP. With `--ui`, the latter also serves the web UI, which
 shows the import graph and searches in a browser. All of it is built on `@repo-intel/core`, and can be installed as one
 package. It is not published yet.
@@ -31,7 +31,7 @@ Only the web UI has to be built before it can be used, with `pnpm build`. Node r
 | `pnpm e2e`          | Builds the web UI and tests it in Chromium, Firefox and WebKit, served by `serve --ui` and by Vite |
 | `pnpm test:package` | Builds the package, installs it into an empty directory and runs it there                          |
 
-The tests use no network, only `127.0.0.1`; `pnpm test:package` asks the registry for what pnpm has not stored yet. One test
+The tests need git. They use no network, only `127.0.0.1`; `pnpm test:package` asks the registry for what pnpm has not stored yet. One test
 runs the real embedding model and is skipped unless asked for; it downloads about 23 MB on first use, to `~/.cache/repo-intel/models` or to `REPO_INTEL_MODEL_CACHE`:
 
 ```sh
@@ -77,12 +77,14 @@ absolute path.
 | Command                            | What it does                                                                                                          |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `index`                            | Brings the index up to date. `--no-vectors` leaves out the embeddings and does not load the model; `--batch-size <n>` |
+| `watch`                            | `index` again [after every change](#keeping-the-index-up-to-date), with the same options                              |
 | `status`                           | What the index holds, files that could not be parsed, and `tsconfig.json` or similar that could not be loaded         |
 | `search <query>`                   | `--limit <n>`, `--path <prefix>`, `--lang <language>`, `--fts-only` (or `--no-vectors`)                               |
 | `symbol <query>`                   | Symbols by name or the start of a name. `--limit <n>`                                                                 |
 | `deps <path>`, `dependents <path>` | What a file imports, and what imports it. `--no-type-only`                                                            |
 | `cycles`                           | Files that import each other. `--include-type-only`                                                                   |
 | `impact <path>`                    | Every file that a change can affect. `--depth <n>`, `--no-type-only`                                                  |
+| `diff`                             | [What the changes since a commit can affect](#what-a-change-can-affect). `--base <commit>`, `--depth <n>`             |
 | `export <path> <name>`             | The declaration behind an export                                                                                      |
 | `cite <citation>`                  | Checks `src/a.ts:10-20`                                                                                               |
 | `serve`                            | The [HTTP server](#http-server), with `--ui` also the [web UI](#web-ui)                                               |
@@ -93,10 +95,11 @@ absolute path.
 starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
 
 - **The index** is `<repo>/.repo-intel/index.db`, with a `.gitignore` next to it. It holds the source code of the
-  repository. Only `index` creates it, and only `index` and a reindex through `serve` change it; everything else
-  fails if it is missing.
-- **The model** is about 23 MB. `index` downloads it from huggingface.co on first use, unless `--no-vectors` or
-  `--offline` is given, and keeps it in `~/.cache/repo-intel/models` or `--cache-dir`. `search` needs it only if the
+  repository. Only `index` and `watch` create it, and only these two and a reindex through `serve` change it; everything else
+  fails if it is missing. One of them can do so at a time: `index` fails if another program is updating the index, which the empty file
+  `index.db-lock` next to it is for.
+- **The model** is about 23 MB. `index` and `watch` download it from huggingface.co on first use, unless `--no-vectors` or
+  `--offline` is given, and keep it in `~/.cache/repo-intel/models` or `--cache-dir`. `search` needs it only if the
   index has embeddings, and downloads it too if it is gone. If it cannot be had, the index is complete all the same, and
   the reason is in `stderr` and in `embedError`. With `--no-vectors`, nothing is downloaded; what `explain_with_llm` sends is
   decided by its key and by `--offline` (see [MCP server](#mcp-server)). If embedding takes longer than 5 s, `index` says how
@@ -104,11 +107,58 @@ starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
 - **Output:** `stdout` holds the result alone, with `--json` as one document that matches a schema in
   `contracts.ts`. Progress and errors go to `stderr`; after an error, `stdout` is empty.
 - **Exit codes:** 0 done, also if files could not be parsed or embedded; 1 failed, or the citation is not valid;
-  2 wrong usage; 130 interrupted. After Ctrl+C, what was finished is kept, and the next `index` goes on from there. A second
-  Ctrl+C does not wait. It can leave a small `repo-intel-scan-*` directory in the temporary directory, which an `index` after a week or more removes.
+  2 wrong usage; 130 interrupted, except for `watch`, which ends with 0 after Ctrl+C. After Ctrl+C, what was finished is kept, and the next `index` goes on from there. A second
+  Ctrl+C does not wait. It can leave a small `repo-intel-scan-*` directory in the temporary directory, which an `index` after a week or more removes. After `diff`, it can be a `repo-intel-git-*` directory with the names of
+  branches and tags, which nothing removes.
 - **Files that crash the parser** or take longer than 60 s cost one restart of the scan. They are listed as
   `Parser crashed` or `Indexing timed out` and left alone until they change. After 50 crashes or 5 timeouts in one run,
   `index` stops with 1; run it again to go on. It also stops with 1 if the scan makes no progress for 60 s between files.
+
+### Keeping the index up to date
+
+`repo-intel watch` takes the options of `index` and prints a line for each update, with `--json` one document on each line. It starts one 0.2 s after the
+last change, or after 2 s if the changes do not end. Run it next to `mcp` or `serve`: they see every update.
+
+- What is never indexed does not wake it up: `node_modules`, `dist`, `.git`, `.repo-intel` and what `.gitignore` or `repo-intel.json` leave out.
+- New code comes before embeddings. If the model cannot be had, `watch` says so once and goes on without it.
+- While another program updates the index, it waits. If an update fails, for example because of a mistake in `repo-intel.json`, it says so and
+  tries again after the next change. It ends with 1 if the first update fails or if the repository is gone.
+- On Linux, it needs one watch of the system for each directory; if there are not enough, raise `fs.inotify.max_user_watches`. In WSL2, it does not
+  notice changes below `/mnt`, nor does it on most network drives.
+
+### What a change can affect
+
+`repo-intel diff` lists the source files that have changed since the last commit, staged or not, and every file that depends on them. With `--base main`, they are
+compared with the last commit that `main` and `HEAD` have in common, so it is about all of a branch. A name can be a branch, a tag or a hash, also with `~2` or `^`.
+
+```text
+Changed since 4f1c2d9a01:
+M  src/utils/math.ts
+D  src/old.ts  (not in the index: what depends on it is not known)
+
+Can be affected:
+1  src/utils/index.ts
+2  src/index.ts
+```
+
+- The answer comes from the index, so run `index` first or keep `watch` running. New files are listed as soon as they are indexed.
+- For a deleted file, relative imports that lead nowhere now are followed. Those through an alias are not.
+- Only source files count, and others that a source file imports, such as JSON. A file has not changed if it only has the line ends of Windows instead of
+  those of Unix.
+- It needs git in `PATH`, and `--repo` has to be the top directory of a working tree, which can be a linked one. The settings of the repository are not used, since they
+  can make git start programs: see ADR 43 in [docs/DECISIONS.md](docs/DECISIONS.md). A repository that borrows objects from another one is refused.
+
+### Leaving out files
+
+An optional `repo-intel.json` at the root of the repository leaves out files and directories that are committed but not worth an index:
+
+```json
+{ "exclude": ["packages/legacy/", "**/__fixtures__/", "*.generated.ts"] }
+```
+
+The patterns are those of `.gitignore`, with `/` on every system and without `!`. This is the only setting, and it can only leave out more: nothing in this file brings back what
+`.gitignore` or the list of [what is never indexed](#what-is-never-indexed) leaves out. If the file has a mistake, another key or more than 64 KiB, the
+scan fails and says why, and the index stays as it was.
 
 ## MCP server
 
@@ -183,8 +233,8 @@ for anything (exit code 130). The index has to exist already.
 
 Answers match the schemas in `contracts.ts`. Errors are `{ "error": { "code", "message" } }`: 400 for wrong input, an
 unknown parameter or an invalid path; 403 for a path that is denied or outside the repository, or a foreign `Host` or
-`Origin`; 404 for a path that does not exist or is not indexed, and for an unknown route; 409 while another reindex
-runs; 413 for a body over 1 MiB; 500 without details, which are in `stderr`.
+`Origin`; 404 for a path that does not exist or is not indexed, and for an unknown route; 409 while another reindex or
+another program updates the index; 413 for a body over 1 MiB; 500 without details, which are in `stderr`.
 
 The server is for programs on this machine only, and any of them can use it: there is no login.
 
@@ -243,7 +293,7 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 | `packages/cli/src/index.ts`               | Entry point of the `repo-intel` command                                                                  |
 | `packages/cli/src/run.ts`                 | Runs a command; exit codes                                                                               |
 | `packages/cli/src/args.ts`                | Commands, options and help, read with `parseArgs`                                                        |
-| `packages/cli/src/commands/`              | `index`, `search`, and the commands that only read (`query.ts`); `serve` and `mcp` are in their packages |
+| `packages/cli/src/commands/`              | `index`, `watch`, `search`, `diff`, and those that only read (`query.ts`); `serve` and `mcp` are outside |
 | `packages/cli/src/interrupt.ts`           | Turns Ctrl+C into an abort                                                                               |
 | `packages/cli/src/output.ts`              | JSON and text output without control characters                                                          |
 | `packages/cli/test/`                      | Tests that run the command as a process, without network, and send it signals                            |
@@ -280,6 +330,7 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 | `packages/core/src/contracts.ts`          | Zod schemas and types of every public output; also `@repo-intel/core/contracts`                          |
 | `packages/core/src/db/open.ts`            | `openDatabase()`: pragmas, `sqlite-vec`, migrations                                                      |
 | `packages/core/src/db/location.ts`        | `locateIndex()`, `openExistingIndex()`                                                                   |
+| `packages/core/src/db/lock.ts`            | `lockIndex()`: one update of an index at a time                                                          |
 | `packages/core/src/db/reader.ts`          | `openIndexReader()`: a connection for programs that run for long                                         |
 | `packages/core/src/db/sqlite.ts`          | The only import of `node:sqlite`                                                                         |
 | `packages/core/src/db/migrations.ts`      | Schema, versioned with `PRAGMA user_version`                                                             |
@@ -293,9 +344,12 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 | `packages/core/src/db/vector.ts`          | Loads `sqlite-vec`; creates, resets and cleans up `chunks_vec`                                           |
 | `packages/core/src/fs/paths.ts`           | `openRepoRoot()`, `resolveInRepo()`, `followLinks()`: confinement of every path input                    |
 | `packages/core/src/fs/policy.ts`          | What is never indexed: names, binary, minified, private keys, size; languages                            |
+| `packages/core/src/fs/config.ts`          | `repo-intel.json`: what a repository leaves out                                                          |
 | `packages/core/src/fs/walk.ts`            | Directory walk with nested `.gitignore` support                                                          |
 | `packages/core/src/fs/scan.ts`            | `scanRepo()`: finds what changed and hands it to the indexer; `recordUnparsable()`                       |
 | `packages/core/src/scan/update.ts`        | `updateIndex()`: scan, then embed; for the command line and the HTTP server                              |
+| `packages/core/src/scan/watch.ts`         | `watchIndex()`: an update after every change                                                             |
+| `packages/core/src/scan/tree-watcher.ts`  | `watchTree()`: reports changes in a repository, without following links                                  |
 | `packages/core/src/scan/isolated.ts`      | `scanIsolated()`: scans in a child process, goes on after a crash or a timeout                           |
 | `packages/core/src/scan/child.ts`         | The child process                                                                                        |
 | `packages/core/src/scan/journal.ts`       | The note of what the child works on, and its heartbeat                                                   |
@@ -312,7 +366,11 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 | `packages/core/src/ast/lookups.ts`        | Whether `oxc-resolver` may look for a path without following a link to the outside                       |
 | `packages/core/src/ast/workspace.ts`      | Finds the packages of a monorepo and decides which imports mean them                                     |
 | `packages/core/src/ast/package-entry.ts`  | `exports` and `main` of a `package.json` → the source behind an import                                   |
+| `packages/core/src/git/program.ts`        | `findGit()`: git, but never one from the repository                                                      |
+| `packages/core/src/git/snapshot.ts`       | `openGitSnapshot()`: runs git without the settings of the repository                                     |
+| `packages/core/src/git/changes.ts`        | `findChanges()`: compares the working tree with a commit                                                 |
 | `packages/core/src/graph/dependencies.ts` | Dependencies, dependents, graph, impact radius                                                           |
+| `packages/core/src/graph/diff.ts`         | `getDiffImpact()`: what the changes since a commit can affect                                            |
 | `packages/core/src/graph/cycles.ts`       | `findImportCycles()`                                                                                     |
 | `packages/core/src/graph/exports.ts`      | `resolveExportChain()`: from a barrel to the declaration                                                 |
 | `packages/core/src/graph/symbols.ts`      | `findSymbols()`: by name or prefix                                                                       |
@@ -324,7 +382,8 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 | `packages/core/src/search/citation.ts`    | `validateCitation()`                                                                                     |
 | `packages/core/src/search/excerpts.ts`    | `getExcerpts()`, `getFileExcerpts()`: whole pieces of code from the index                                |
 | `packages/core/test/`                     | Tests; `helpers.ts` copies the fixture, `guard.ts` forbids the network to a process                      |
-| `packages/core/test/processes.ts`         | Starts programs for tests that send signals                                                              |
+| `packages/core/test/git-repo.ts`          | Makes repositories with the real git                                                                     |
+| `packages/core/test/processes.ts`         | Starts programs for tests that send signals; `waitUntil()`                                               |
 | `packages/core/test/link-cases.ts`        | Links that lead outside, for the tests with the pipe and with `strace`                                   |
 | `fixtures/sample-ts-repo/`                | Small project full of traps, described in its [README](fixtures/sample-ts-repo/README.md)                |
 | `packaging/build.ts`                      | Makes the package in `dist/npm`: JavaScript, the page, manifest and licenses                             |
@@ -362,7 +421,7 @@ connection without disturbing what still runs.
 `scanRepo()` runs in the calling process, which a deeply nested file ends. A program that scans code it does not trust
 calls `updateIndex()`, as the command line and the HTTP server do. It scans in a child process with `scanIsolated()`,
 marks such a file, or one that takes too long, with `recordUnparsable()`, so that the next scan leaves it out, and embeds
-what is new.
+what is new. If the index is being updated already, it throws an `IndexBusyError`. `watchIndex()` calls it again after every change.
 
 In a browser, only `@repo-intel/core/contracts` and `@repo-intel/core/terminal` can be imported. Everything else needs
 Node.js.
@@ -384,7 +443,7 @@ before it stay indexed. Files that no longer exist, or may no longer be indexed,
 the OS refuses to read keep their previous rows. Writes are committed about every 250 ms, so other
 connections see a scan in progress.
 
-When any file was added, removed or renamed, or a JSON file such as `tsconfig.json` or the
+When any file was added, removed or renamed, or a JSON file such as `tsconfig.json` or `repo-intel.json`, or the
 `pnpm-workspace.yaml` at the root changed, the imports of all other files are resolved again from the
 database, without parsing. The path aliases of a file come from the closest `tsconfig.json` or `jsconfig.json`; in a
 directory with both, the first one counts. One that cannot be loaded is reported in `result.warnings`, provided
@@ -397,7 +456,7 @@ declares the packages of a monorepo is reported too if it cannot be understood.
 - **Denied by name**, in any letter case and at any depth: `.env*`, key and certificate files
   (`*.pem`, `*.key`, `id_rsa*`, …), credential files (`.npmrc`, `.netrc`, …), `node_modules`, `dist`,
   `.git`, `.repo-intel`. No setting turns this off, and `resolveInRepo()` rejects these paths too.
-- **Matched by a `.gitignore`** inside the repository.
+- **Matched by a `.gitignore`** inside the repository, or by [`repo-intel.json`](#leaving-out-files) at its root.
 - **Symlinks and junctions.** The scan never follows them. An import or a path input may go through one that stays in the
   repository. One that leads outside is refused before anything touches its target.
 - **Declaration files:** `*.d.ts`, `*.d.mts`, `*.d.cts`.
@@ -455,6 +514,7 @@ The results match the Zod schemas in `contracts.ts`.
 | `getFileDependents(db, path)`          | Every import that leads to the file                                                                      |
 | `getDependencyGraph(db)`               | All files, with one edge per pair                                                                        |
 | `getImpactRadius(db, path, maxDepth?)` | Direct and transitive dependents, with the shortest distance                                             |
+| `getDiffImpact({ db, root, base })`    | What the changes since a commit can affect. Asks git, so it is asynchronous                              |
 | `findImportCycles(db)`                 | Groups of files that import each other                                                                   |
 | `resolveExportChain(db, path, name)`   | The declaration behind an export: `resolved`, `external`, `ambiguous` or `not-found`                     |
 | `findSymbols(db, query)`               | Symbols named `query` or starting with it, ignoring case; 50 at most unless `limit` (up to 500) is given |

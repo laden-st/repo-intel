@@ -6,6 +6,7 @@ import { inParallel, runCli } from "./helpers.ts";
 
 const COMMANDS = [
   "index",
+  "watch",
   "status",
   "search",
   "symbol",
@@ -13,6 +14,7 @@ const COMMANDS = [
   "dependents",
   "cycles",
   "impact",
+  "diff",
   "export",
   "cite",
 ] as const;
@@ -49,6 +51,20 @@ test("reads options into typed commands", () => {
     path: "a.ts",
     depth: 3,
     includeTypeOnly: false,
+  });
+  assert.deepEqual(parseCommandLine(["diff", "--base", "main", "--depth", "2"]), {
+    command: "diff",
+    ...common,
+    base: "main",
+    depth: 2,
+    includeTypeOnly: true,
+  });
+  assert.deepEqual(parseCommandLine(["watch", "--no-vectors", "--batch-size", "4"]), {
+    command: "watch",
+    ...common,
+    ...model,
+    withVectors: false,
+    batchSize: 4,
   });
   assert.deepEqual(parseCommandLine(["cycles", "--include-type-only", "--repo", "r"]), {
     command: "cycles",
@@ -94,6 +110,10 @@ const WRONG = [
   ["impact", "a.ts", "--depth", "0"],
   ["impact", "a.ts", "--depth", "99999999999999999999"],
   ["index", "--batch-size", "257"],
+  ["watch", "extra"],
+  ["diff", "main"],
+  ["diff", "--base", ""],
+  ["diff", "--base", "--output=x"],
   ["export", "a.ts"],
   ["cite"],
   ["deps", "a.ts", "--limit", "3"],

@@ -28,7 +28,8 @@ export interface ModelOptions {
 }
 
 export interface IndexCommand extends CommonOptions, ModelOptions {
-  command: "index";
+  /** `watch` does the same again and again. */
+  command: "index" | "watch";
   withVectors: boolean;
   batchSize: number | undefined;
 }
@@ -51,6 +52,14 @@ export type QueryCommand = CommonOptions &
     | { command: "cite"; citation: string }
   );
 
+/** Like a query, but it also reads the working tree and asks git. */
+export interface DiffCommand extends CommonOptions {
+  command: "diff";
+  base: string | undefined;
+  depth: number | undefined;
+  includeTypeOnly: boolean;
+}
+
 /** Programs that go on until they are stopped. They read their options and print their help themselves. */
 export interface ProgramCommand {
   command: "serve" | "mcp";
@@ -60,11 +69,13 @@ export interface ProgramCommand {
 export type CommandName =
   | IndexCommand["command"]
   | SearchCommand["command"]
+  | DiffCommand["command"]
   | QueryCommand["command"];
 
 export type CommandLine =
   | IndexCommand
   | SearchCommand
+  | DiffCommand
   | QueryCommand
   | ProgramCommand
   | { command: "help"; topic: CommandName | undefined };
@@ -103,18 +114,21 @@ const MODEL_HELP = [
 const DASH_HELP =
   'An argument that starts with "-" goes last, after "--": search --limit 5 -- --repo';
 const NO_TYPE_ONLY_HELP = "--no-type-only        Leave out imports that are erased at compile time";
+const DEPTH_HELP = "--depth <n>           Follow at most this many imports";
+
+const INDEX_SPEC = {
+  args: [],
+  options: { "no-vectors": FLAG, offline: FLAG, "cache-dir": VALUE, "batch-size": VALUE },
+  help: [
+    "--no-vectors          Do not embed anything, and do not load the model",
+    ...MODEL_HELP,
+    `--batch-size <n>      Chunks to embed at a time, 1 to ${MAX_BATCH_SIZE} (default: 8)`,
+  ],
+} satisfies Omit<CommandSpec, "summary">;
 
 const COMMANDS: Record<CommandName, CommandSpec> = {
-  index: {
-    summary: "Scan the repository and bring the index up to date",
-    args: [],
-    options: { "no-vectors": FLAG, offline: FLAG, "cache-dir": VALUE, "batch-size": VALUE },
-    help: [
-      "--no-vectors          Do not embed anything, and do not load the model",
-      ...MODEL_HELP,
-      `--batch-size <n>      Chunks to embed at a time, 1 to ${MAX_BATCH_SIZE} (default: 8)`,
-    ],
-  },
+  index: { summary: "Scan the repository and bring the index up to date", ...INDEX_SPEC },
+  watch: { summary: "Do the same after every change, until Ctrl+C", ...INDEX_SPEC },
   status: {
     summary: "Show what the index holds and what is broken",
     args: [],
@@ -169,7 +183,18 @@ const COMMANDS: Record<CommandName, CommandSpec> = {
     summary: "List every file that a change in a file can affect",
     args: ["path"],
     options: { depth: VALUE, "no-type-only": FLAG },
-    help: ["--depth <n>           Follow at most this many imports", NO_TYPE_ONLY_HELP],
+    help: [DEPTH_HELP, NO_TYPE_ONLY_HELP],
+  },
+  diff: {
+    summary: "List every file that the changes since a commit of git can affect",
+    args: [],
+    options: { base: VALUE, depth: VALUE, "no-type-only": FLAG },
+    help: [
+      "--base <commit>       A branch, tag or hash. Compares with the last commit that it has in",
+      "                      common with HEAD (default: HEAD, so what is not committed)",
+      DEPTH_HELP,
+      NO_TYPE_ONLY_HELP,
+    ],
   },
   export: {
     summary: "Follow an export through re-exports to its declaration",
@@ -218,7 +243,8 @@ export function parseCommandLine(args: readonly string[]): CommandLine {
   const model = { offline: flag("offline"), cacheDir: text("cache-dir") };
 
   switch (name) {
-    case "index": {
+    case "index":
+    case "watch": {
       const batchSize = parseInteger("batch-size", text("batch-size"), MAX_BATCH_SIZE);
       return { command: name, ...common, ...model, withVectors: !flag("no-vectors"), batchSize };
     }
@@ -240,6 +266,11 @@ export function parseCommandLine(args: readonly string[]): CommandLine {
       const depth = parseInteger("depth", text("depth"), Number.MAX_SAFE_INTEGER);
       const includeTypeOnly = !flag("no-type-only");
       return { command: name, ...common, path: first, depth, includeTypeOnly };
+    }
+    case "diff": {
+      const depth = parseInteger("depth", text("depth"), Number.MAX_SAFE_INTEGER);
+      const includeTypeOnly = !flag("no-type-only");
+      return { command: name, ...common, base: text("base"), depth, includeTypeOnly };
     }
     case "export":
       return { command: name, ...common, path: first, name: second };

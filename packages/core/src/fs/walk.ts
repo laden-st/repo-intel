@@ -4,6 +4,7 @@ import { join } from "node:path";
 import ignore, { type Ignore } from "ignore";
 
 import type { Language, SkippedPath, SkipReason } from "../contracts.ts";
+import { PROJECT_CONFIG, readExclusion, type Exclusion } from "./config.ts";
 import type { RepoRoot } from "./paths.ts";
 import { detectLanguage, isDeniedName, MAX_GITIGNORE_BYTES } from "./policy.ts";
 
@@ -27,16 +28,23 @@ interface IgnoreRules {
   matcher: Ignore;
 }
 
+interface Walk {
+  root: RepoRoot;
+  /** What `repo-intel.json` leaves out. No `.gitignore` brings it back. */
+  isExcluded: Exclusion;
+}
+
 /** Yields every source file in a stable order, and every path it refuses to enter or read. */
 export function walkRepo(root: RepoRoot): Generator<WalkEntry> {
-  return walkDirectory(root, "", []);
+  return walkDirectory({ root, isExcluded: readExclusion(root) }, "", []);
 }
 
 function* walkDirectory(
-  root: RepoRoot,
+  walk: Walk,
   directory: string,
   inheritedRules: readonly IgnoreRules[],
 ): Generator<WalkEntry> {
+  const { root } = walk;
   let entries: Dirent[];
   let rules = inheritedRules;
   try {
@@ -59,19 +67,20 @@ function* walkDirectory(
   entries.sort((a, b) => Number(a.name > b.name) - Number(a.name < b.name));
   for (const entry of entries) {
     const path = directory === "" ? entry.name : `${directory}/${entry.name}`;
-    yield* visit(root, path, entry, rules);
+    yield* visit(walk, path, entry, rules);
   }
 }
 
 function* visit(
-  root: RepoRoot,
+  walk: Walk,
   path: string,
   entry: Dirent,
   rules: readonly IgnoreRules[],
 ): Generator<WalkEntry> {
-  const skip = (reason: SkipReason): WalkEntry => ({
+  const { root, isExcluded } = walk;
+  const skip = (reason: SkipReason, detail?: string): WalkEntry => ({
     kind: "skipped",
-    skipped: { path, reason },
+    skipped: { path, reason, ...(detail !== undefined && { detail }) },
     mayHoldFiles: false,
   });
 
@@ -105,10 +114,12 @@ function* visit(
     yield skip("symlink");
   } else if (stats.isDirectory()) {
     if (isIgnored(rules, path, true)) yield skip("ignored");
-    else yield* walkDirectory(root, path, rules);
+    else if (isExcluded(path, true)) yield skip("ignored", PROJECT_CONFIG);
+    else yield* walkDirectory(walk, path, rules);
   } else if (stats.isFile()) {
     if (language === undefined) yield { kind: "unsupported", path };
     else if (isIgnored(rules, path, false)) yield skip("ignored");
+    else if (isExcluded(path, false)) yield skip("ignored", PROJECT_CONFIG);
     else yield { kind: "file", path, absolutePath, language, stats };
   }
 }

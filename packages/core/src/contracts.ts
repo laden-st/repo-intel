@@ -38,7 +38,7 @@ export type VectorStatus = z.infer<typeof VectorStatusSchema>;
 export const SkipReasonSchema = z.enum([
   /** Secret, or a directory that is never indexed (`node_modules`, `dist`, `.git`, `.repo-intel`). */
   "denied",
-  /** Matched by a `.gitignore`. */
+  /** Matched by a `.gitignore`, or by `repo-intel.json`, which is then the `detail`. */
   "ignored",
   /** Symlinks and junctions are never followed. */
   "symlink",
@@ -214,6 +214,29 @@ export const ImpactedFileSchema = z.object({
   depth: z.int().positive(),
 });
 export type ImpactedFile = z.infer<typeof ImpactedFileSchema>;
+
+export const ChangedFileSchema = z.object({
+  path: RepoPathSchema,
+  /** `deleted`: there is no file at this path any more, whatever else is there. */
+  change: z.enum(["added", "modified", "deleted"]),
+  /**
+   * Whether the index has the file or an import of it. If not, what depends on the file is not known,
+   * which is not the same as nothing.
+   */
+  isKnown: z.boolean(),
+});
+export type ChangedFile = z.infer<typeof ChangedFileSchema>;
+
+/** What the changes since a commit can affect. */
+export const DiffImpactSchema = z.object({
+  /** The commit that the working tree was compared with. */
+  base: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+  /** Source files, and others that an indexed file imports. Sorted by path. */
+  changed: z.array(ChangedFileSchema),
+  /** Files that have not changed themselves, with the distance to the closest one that has. */
+  impacted: z.array(ImpactedFileSchema),
+});
+export type DiffImpact = z.infer<typeof DiffImpactSchema>;
 
 /**
  * The name of an export that is all of a CommonJS file: what it assigns to `module.exports`, and what
@@ -447,7 +470,7 @@ export const ApiErrorSchema = z.object({
       "FORBIDDEN_ORIGIN",
       "UNKNOWN_ROUTE",
       "TOO_LARGE",
-      /** Another `POST /api/reindex` has not finished yet. */
+      /** Another `POST /api/reindex`, or another program, has not finished updating the index. */
       "REINDEX_RUNNING",
       /** The server is stopping. */
       "STOPPING",

@@ -43,10 +43,12 @@ export const CLI = join(import.meta.dirname, "../../cli/src/index.ts");
 /** For `--import`: makes a process fail if it uses the network or loads the embedding library. */
 export const GUARD = pathToFileURL(join(import.meta.dirname, "guard.ts")).href;
 
-const cleanups = new WeakMap<TestContext, (() => void)[]>();
+/** What it returns does not matter, unless it is a promise: the next one waits for that. */
+type Cleanup = () => unknown;
+const cleanups = new WeakMap<TestContext, Cleanup[]>();
 
 /** Like `t.after()`, but last in, first out: a database closes before its directory is removed. */
-export function onCleanup(t: TestContext, fn: () => void): void {
+export function onCleanup(t: TestContext, fn: Cleanup): void {
   const registered = cleanups.get(t);
   if (registered) {
     registered.push(fn);
@@ -54,8 +56,9 @@ export function onCleanup(t: TestContext, fn: () => void): void {
   }
   const stack = [fn];
   cleanups.set(t, stack);
-  t.after(() => {
-    for (const cleanup of stack.toReversed()) cleanup();
+  t.after(async () => {
+    // oxlint-disable-next-line no-await-in-loop -- The order is what this is for.
+    for (const cleanup of stack.toReversed()) await cleanup();
   });
 }
 
@@ -102,8 +105,8 @@ export interface Pipe {
 }
 
 /** A named pipe of this machine, that notices whoever looks at it. Only for Windows. */
-export function openPipe(t: TestContext): Pipe {
-  const name = `repo-intel-${process.pid}-${Date.now()}`;
+export function openPipe(t: TestContext, suffix = ""): Pipe {
+  const name = `repo-intel-${process.pid}-${Date.now()}${suffix}`;
   const state = new Int32Array(new SharedArrayBuffer(8));
   // In a thread of its own, since whoever reads from the pipe waits for an answer.
   const worker = new Worker(

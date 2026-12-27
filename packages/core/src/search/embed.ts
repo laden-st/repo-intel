@@ -18,6 +18,8 @@ export interface EmbedOptions {
    */
   batchSize?: number;
   signal?: AbortSignal;
+  /** Asked after each batch. If something else is more urgent, the rest stays pending. */
+  isPaused?: (() => boolean) | undefined;
   /** Called after each batch with the number of chunks done and still to do. */
   onProgress?: (done: number, pending: number) => void;
 }
@@ -35,6 +37,7 @@ export async function embedPendingChunks({
   embedder,
   batchSize = 8,
   signal,
+  isPaused,
   onProgress,
 }: EmbedOptions): Promise<EmbedResult> {
   if (vectors.vectorMode !== "available") {
@@ -79,6 +82,7 @@ export async function embedPendingChunks({
       }
     });
     onProgress?.(result.embedded + result.skipped, countPendingChunks(db));
+    if (isPaused?.()) break;
   }
   return EmbedResultSchema.parse({ ...result, pending: countPendingChunks(db), reset });
 }

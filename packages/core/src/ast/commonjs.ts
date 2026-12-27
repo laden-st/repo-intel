@@ -1,7 +1,13 @@
 import type { Expression, Program, PropertyKey, Span } from "oxc-parser";
 
 import { WHOLE_MODULE } from "../contracts.ts";
-import { importBindings, literalText, requiredSpecifier, withoutType } from "./modules.ts";
+import {
+  boundNames,
+  importBindings,
+  literalText,
+  requiredSpecifier,
+  withoutType,
+} from "./modules.ts";
 import { isFunctionValue } from "./symbols.ts";
 
 /** What a file adds to `module.exports`. The fields have the same meaning as in `ParsedExport`. */
@@ -17,7 +23,13 @@ export interface CommonJsExport {
   declared?: Expression | undefined;
 }
 
-type Origin = Pick<CommonJsExport, "localName" | "sourceSpecifier" | "declared">;
+/** What is known of an export while the file is read. */
+interface Entry extends CommonJsExport {
+  /** The value, if it is written at the export that this one repeats: `exports.b = exports.a`. */
+  repeated?: Expression | undefined;
+}
+
+type Origin = Pick<Entry, "localName" | "sourceSpecifier" | "declared" | "repeated">;
 
 /** A place in another module: one of its exports, or all of them. */
 interface Source {
@@ -29,7 +41,10 @@ interface Source {
  * An object whose properties are known, by name. What it is as a whole is one of the entries, under
  * `module.exports`.
  */
-type KnownObject = Map<string, CommonJsExport>;
+type KnownObject = Map<string, Entry>;
+
+/** Properties that are taken over from other objects, in one file. Real ones have a few. */
+const MAX_COPIES = 100_000;
 
 /**
  * Follows the assignments to `module.exports` and `exports` at the top level of a file, in the order in
@@ -44,6 +59,7 @@ export function findCommonJsExports(program: Program): CommonJsExport[] {
   let whole: KnownObject = new Map();
   /** What the names at the top level hold. In the beginning `exports` is the same as `module.exports`. */
   const objects = new Map([["exports", whole]]);
+  let copies = 0;
 
   for (const statement of program.body) {
     if (statement.type === "ExpressionStatement") {
@@ -57,7 +73,8 @@ export function findCommonJsExports(program: Program): CommonJsExport[] {
       if (init) assign(init, declarator, id.type === "Identifier" ? id.name : undefined);
     }
   }
-  return [...whole.values()].toSorted((a, b) => a.range.start - b.range.start);
+  const found = [...whole.values()].toSorted((a, b) => a.range.start - b.range.start);
+  return withoutWrongNames(found, program);
 
   /** `variable` gets the value as well: `const app = module.exports = {}`. */
   function assign(expression: Expression, range: Span, variable?: string): void {
@@ -83,8 +100,11 @@ export function findCommonJsExports(program: Program): CommonJsExport[] {
     }
     const known = objectOf(value);
     let object = known;
-    if (!object && (isWhole || (names.length > 0 && isTracked(value, names)))) {
-      object = readObject(value, range, own);
+    if (!object) {
+      const literal = passedLiteral(value);
+      if (isWhole || (names.length > 0 && isTracked(literal, names))) {
+        object = readObject(literal, range, own);
+      }
     }
     const source = sourceOf(value);
     for (const name of names) {
@@ -107,12 +127,8 @@ export function findCommonJsExports(program: Program): CommonJsExport[] {
     if (isModuleExports(value)) return whole;
     if (value.type === "Identifier") return objects.get(value.name);
     // `Object.assign(exports, …)` returns `exports`.
-    if (value.type !== "CallExpression" || !isMember(value.callee)) return undefined;
-    const { object, property, computed } = value.callee;
-    const isPassing = PASSING_METHODS.has(staticName(property, computed) ?? "");
-    const [first] = value.arguments;
-    if (nameOf(object) !== "Object" || !isPassing || !first) return undefined;
-    return first.type === "SpreadElement" ? undefined : objectOf(first);
+    const passed = passedArgument(value);
+    return passed && objectOf(passed);
   }
 
   /** A new object. `variable` is a name that the file has for it. */
@@ -130,6 +146,7 @@ export function findCommonJsExports(program: Program): CommonJsExport[] {
       if (property.type === "SpreadElement") {
         const source = sourceOf(property.argument);
         if (isWholeSource(source)) set(object, toStar(source.sourceSpecifier, property));
+        else copyInto(object, objectOf(withoutType(property.argument)), property);
         continue;
       }
       const name = staticName(property.key, property.computed);
@@ -142,6 +159,15 @@ export function findCommonJsExports(program: Program): CommonJsExport[] {
     return object;
   }
 
+  /** `{ ...from }`, for another object of this file. */
+  function copyInto(object: KnownObject, from: KnownObject | undefined, range: Span): void {
+    for (const entry of from?.values() ?? []) {
+      if (++copies > MAX_COPIES) return;
+      if (entry.exportName === WHOLE_MODULE) continue;
+      set(object, { ...toEntry(entry.exportName, range, repeat(entry)), isStar: entry.isStar });
+    }
+  }
+
   /** `name` is for a value that is declared nowhere else, not even by `variable`. */
   function originOf(typed: Expression, name: string | null, variable?: string): Origin {
     const value = withoutType(typed);
@@ -152,8 +178,8 @@ export function findCommonJsExports(program: Program): CommonJsExport[] {
     const known = isMember(value)
       ? objectOf(value.object)?.get(staticName(value.property, value.computed) ?? "")
       : undefined;
-    if (isModuleExports(value)) return withoutValue(whole.get(WHOLE_MODULE) ?? ofFile("*"));
-    if (known && known.localName !== null) return withoutValue(known);
+    if (isModuleExports(value)) return repeat(whole.get(WHOLE_MODULE) ?? ofFile("*"));
+    if (known && known.localName !== null) return repeat(known);
     if (value.type === "Identifier") return ofFile(value.name);
     if (variable !== undefined) return ofFile(variable);
     return { ...ofFile(name), declared: value };
@@ -178,36 +204,82 @@ const PASSING_METHODS = new Set([
   "setPrototypeOf",
 ]);
 
+/** What a call gives back that only does something with its first argument, such as `Object.freeze(x)`. */
+function passedArgument(value: Expression): Expression | undefined {
+  if (value.type !== "CallExpression" || !isMember(value.callee)) return undefined;
+  const { object, property, computed } = value.callee;
+  const isPassing = PASSING_METHODS.has(staticName(property, computed) ?? "");
+  const [first] = value.arguments;
+  if (nameOf(object) !== "Object" || !isPassing || !first) return undefined;
+  return first.type === "SpreadElement" ? undefined : withoutType(first);
+}
+
+/** The object in `Object.freeze({ … })`. Any other value stays as it is. */
+function passedLiteral(value: Expression): Expression {
+  let inner: Expression | undefined = value;
+  while (inner && inner.type !== "ObjectExpression") inner = passedArgument(inner);
+  return inner?.type === "ObjectExpression" && inner.properties.length > 0 ? inner : value;
+}
+
 /** Whatever `exports` holds can be exported later. Of a variable, only an object is of interest. */
 function isTracked(value: Expression, names: readonly string[]): boolean {
   return value.type === "ObjectExpression" || names.includes("exports");
 }
 
 function add(object: KnownObject, exportName: string, range: Span, origin: Origin): void {
-  // The second is a mark of compilers, for each other.
-  if (exportName === "" || exportName === "__esModule") return;
+  // The second is a mark of compilers, for each other. The third sets the prototype, and is no property.
+  if (["", "__esModule", "__proto__"].includes(exportName)) return;
   if (!object.has(WHOLE_MODULE)) set(object, toEntry(WHOLE_MODULE, range, ofFile("*")));
   set(object, toEntry(exportName, range, origin));
 }
 
 /** The last one counts, also for the order. */
-function set(object: KnownObject, entry: CommonJsExport): void {
+function set(object: KnownObject, entry: Entry): void {
   const key = entry.isStar ? `*\0${entry.sourceSpecifier}` : entry.exportName;
   object.delete(key);
   object.set(key, entry);
 }
 
-function toEntry(exportName: string, range: Span, origin: Origin): CommonJsExport {
+function toEntry(exportName: string, range: Span, origin: Origin): Entry {
   return { exportName, isStar: false, range, ...origin };
 }
 
-function toStar(sourceSpecifier: string, range: Span): CommonJsExport {
+function toStar(sourceSpecifier: string, range: Span): Entry {
   return { exportName: "*", localName: null, sourceSpecifier, isStar: true, range };
 }
 
-/** The value is declared where it was assigned first. */
-function withoutValue({ localName, sourceSpecifier }: Origin): Origin {
-  return { localName, sourceSpecifier };
+/** The same value once more. It is declared where it was assigned first. */
+function repeat({ localName, sourceSpecifier, declared, repeated = declared }: Origin): Origin {
+  return { localName, sourceSpecifier, repeated };
+}
+
+/**
+ * An export that repeats another one has its name, and is followed to a declaration by that alone. So the name is
+ * dropped if it means something else in the file as well, or if the first one is not exported any more.
+ */
+function withoutWrongNames(found: readonly Entry[], program: Program): CommonJsExport[] {
+  if (!found.some(({ repeated }) => repeated)) return [...found];
+  const values = new Set(found.map(({ declared }) => declared));
+  const counts = new Map<string | null, number>();
+  const count = (name: string | null): void => void counts.set(name, (counts.get(name) ?? 0) + 1);
+  for (const name of declaredNames(program)) count(name);
+  for (const { declared, localName } of found) if (declared) count(localName);
+  return found.map((entry) => {
+    const isClear =
+      !entry.repeated || (values.has(entry.repeated) && counts.get(entry.localName) === 1);
+    return isClear ? entry : { ...entry, localName: null };
+  });
+}
+
+/** Of all that is declared at the top level. */
+function declaredNames(program: Program): string[] {
+  return program.body.flatMap((statement) => {
+    if (statement.type === "VariableDeclaration") {
+      return statement.declarations.flatMap(({ id }) => boundNames(id));
+    }
+    const name = "id" in statement && nameOf(statement.id as Span);
+    return name ? [name] : [];
+  });
 }
 
 function ofFile(localName: string | null): Origin {

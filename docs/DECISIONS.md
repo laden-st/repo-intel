@@ -88,6 +88,7 @@
   letter case ignored except on Linux. A directory whose `.gitignore` cannot be read or is over 1 MiB is
   skipped as a whole, and a scan fails if that is the root. On Windows, trailing dots and spaces are dropped
   before a name is checked, because Windows drops them too: `dist.` opens `dist`.
+  A repository can leave out more with `repo-intel.json` (see 42), and nothing can leave out less.
 - **Why:** a secret must stay out even when it is committed. Build output that `.gitignore` names is
   noise.
 - **Rejected alternative:** the deny list alone, which would index `coverage/` or generated clients.
@@ -219,7 +220,7 @@
 ## 12. Imports are resolved again, all of them, when the tree changes
 
 - **Decision:** the scan hashes the path of every file it meets, the content of `tsconfig*.json`, `jsconfig*.json`,
-  `package.json` and the `pnpm-workspace.yaml` at the root up to 1 MiB, and the stat data of other JSON files. If the hash differs from the one the stored targets were resolved against, all imports in files that were not
+  `package.json` and, at the root, of `pnpm-workspace.yaml` and `repo-intel.json`, up to 1 MiB, and the stat data of other JSON files. If the hash differs from the one the stored targets were resolved against, all imports in files that were not
   parsed are resolved again from their stored specifier. The stored hash is deleted when a scan writes its
   first file and written back at the end.
 - **Why:** a new, deleted or renamed file, a changed `tsconfig.json` or another list of workspace packages affects files that did not change.
@@ -360,9 +361,10 @@
   1 failed or a citation that is not valid, 2 wrong usage, 130 interrupted. Options are checked before anything is
   opened. Control characters and direction marks from the repository are printed as `\uXXXX`, which in JSON is the same
   character. `serve` and `mcp` are commands too, but read their own options, since they run until they are stopped and
-  print no result. `run.ts` loads them only when they are called, which a test holds: `search` must not wait for the HTTP
+  print no result. `watch` runs until it is stopped too, but is `index` again and again: it has the options of `index`, prints one result for
+  each update, with `--json` on one line each, and ends with 0 after Ctrl+C. `run.ts` loads the servers only when they are called, which a test holds: `search` must not wait for the HTTP
   server and the MCP library.
-- **Why:** ten commands with few options need no framework. A file name or a line of code can contain escape sequences
+- **Why:** a dozen commands with few options need no framework. A file name or a line of code can contain escape sequences
   that rewrite the terminal. A failed embedding is not a failure of `index`: the index is complete for everything
   else.
 - **Rejected alternatives:** `commander` or `yargs`; errors as JSON on `stdout`, which a script could take for a result;
@@ -403,8 +405,9 @@
 ## 24. The index is in `<repo>/.repo-intel`, and only an update writes to it
 
 - **Decision:** the default is `.repo-intel/index.db` with a `.gitignore` of `*`. The directory is on the deny list.
-  `index` and `POST /api/reindex` refuse to write if the directory, a file of the database or the `.gitignore` is a link,
-  also one that leads nowhere, since writing to that creates its target. Everything else
+  `index`, `watch` and `POST /api/reindex` refuse to write if the directory, a file of the database or of its lock (see 44), or the `.gitignore` is a link,
+  also one that leads nowhere, since writing to that creates its target. They also refuse an `index.db-journal` that names another file, and a lock that is not empty: SQLite would play back
+  such a journal and open that file, also on another computer. An ordinary journal is what a process leaves that was killed while it made the index. Everything else
   opens the index read-only, with `trusted_schema = OFF`, and fails if it is missing or has another schema version.
 - **Why:** an index next to the code is found without configuration. A repository can come with links, or with an index
   of its own: a link would choose which file is overwritten, and views or triggers could call functions. A question must
@@ -417,7 +420,7 @@
 ## 25. Updating the index is one function of the core
 
 - **Decision:** the scan in a child process, the place of the index and the embedding of new chunks moved from the CLI to
-  `packages/core`. `updateIndex()` does all of it for the `index` command and for `POST /api/reindex`. Progress goes to a
+  `packages/core`. `updateIndex()` does all of it for `index`, `watch` and `POST /api/reindex`, and lets only one update run at a time (see 44). Progress goes to a
   `log` function, and the caller provides the model through `loadEmbedder` and frees it.
 - **Why:** the server must survive a file that crashes the parser just like the CLI, and must refuse the same links. Two
   copies would drift apart. `loadEmbedder` runs before any vector is written, so a missing model does not cost the
@@ -504,7 +507,7 @@
   which hold source code; only the `Host` header gives it away. One rule for all routes cannot be forgotten on a new one.
 - **Errors** have a code and a message. A `PathError` repeats the path as it was sent, never the resolved one. A
   `ZodError` is 400 only for input; if an answer does not match its contract, that is our mistake, and a 500.
-- **Reindex:** one at a time, the next gets 409. The answer comes when it is done. After an error on a request that can
+- **Reindex:** one at a time, the next gets 409, also while another program updates the index (see 44). The answer comes when it is done. After an error on a request that can
   have a body the connection is closed, because the rest of the body may not have been read.
 - **Rejected alternatives:** a token, which every local client would have to be given; `--host` for other addresses; a
   queue of reindex requests.
@@ -734,6 +737,8 @@
 - **Symbols:** a value that is written in the assignment itself is listed as a symbol, as `export const` or `export default` would be. Of the
   properties of an object only functions and classes are, like the members of a class. Such a value can have the name of something else in the
   file (`function get() {}`, `exports.get = () => {}`), so for a CommonJS file the declaration in the lines of the export is taken first.
+- **From one object into another:** `Object.freeze({ … })` and the like are read as the object in them, and `{ ...base, a }` takes over what is known of `base`. In one file, 100,000 properties at most are taken over like this.
+- **The same value twice:** `exports.b = exports.a` leads to the declaration of `a` by its name. If the file has something else of this name, or `a` is not exported any more, `b` has no declaration, because it would be the wrong one.
 - **Which files:** those without any `export`. An `import` does not matter, since compilers let both stand together.
 - **Why:** without this, an export chain ended at every CommonJS file, and functions such as `exports.find = function () {}` were in no
   list of symbols. Compilers announce every name with `exports.a = exports.b = void 0`; that is an export without a declaration, until a later statement says more.
@@ -742,7 +747,7 @@
   `exports` of a wrapper function or an unused branch for ours.
 - **Trade-off:** not seen are assignments in a function, an `if` or a `try`, what `Object.assign(exports, …)` and
   `Object.defineProperty(exports, …)` add, `__exportStar()`, wrappers such as UMD, and properties of a function that was declared first. These
-  names are `not-found`, and so are names that are numbers. In 525 installed files (2046 names), no name was found that is not there at
+  names are `not-found`, and so are names that are numbers. What `Object.assign({ … }, other)` adds to a new object is missing as well. In 794 installed files (4220 names), no name was found that is not there at
   runtime. If several declarations share a line, the wrong one can be shown. An ES module with `export { f as "module.exports" }` gets a `default` that it does not have. If two spread
   modules have the same name, the answer is `ambiguous`, while at runtime the last one wins; a property of the object itself always comes
   first, also if it stands before the spread. `require("./x").default` of a file without one leads to all of it, not to nothing.
@@ -760,3 +765,71 @@
   `utils/index.ts`; following the selection, which would arrange the graph again at every click; a parameter of the API, which would need another request for
   something that is known.
 - **Trade-off:** around a file that hundreds of others import, even one step can be too much to draw. The page says so, and a filter helps.
+
+## 42. `repo-intel.json` can only leave out files
+
+- **Decision:** one optional file at the root with one setting, `exclude`: up to 1000 patterns in the syntax of `.gitignore`, in 64 KiB at most. It is
+  asked after the deny list and every `.gitignore`, and never instead of them, so a `!` in a `.gitignore` does not bring back what it leaves out. Any other
+  key is an error, and so are patterns that start with `!`. The file is found through `resolveInRepo()`; a link to the outside is not followed.
+- **If it cannot be used,** the scan fails and the index stays as it was. Going on without it would index more than was asked for.
+- **Patterns that never match** are errors as well: a backslash, which people on Windows write between names, `.` or `..` as a name, an empty text, and
+  `#` at the start. `.gitignore` passes over them in silence.
+- **Tree state (see 12):** its content counts, not its timestamps, so an edit in place is always noticed. **It needs no other `INDEXER_VERSION`** (the `"7"` of M4b is for CommonJS, see 40): the file decides which files
+  have rows, not what is in them. A file that is left out is removed like a deleted one, and one that comes back is parsed like a new one. Import
+  targets do not depend on it at all: an import of a file that is left out leads there all the same, as with `.gitignore`. A test compares every table after such edits
+  with an index that was made from the start. Without the file, the tree state is the same as before, so existing indexes stay valid.
+- **Why:** test data or old packages that are committed cannot be left out with `.gitignore`. The file comes with the repository, which may not be trusted, so it must not be able to
+  do more than that: no deny list, no network, no language model, no place for the index.
+- **Rejected alternatives:** a setting to include files, or to turn off `.gitignore`; a file in `.repo-intel`, which is not committed; `!` for exceptions, which would only take back
+  the patterns before it, but is hard to tell from a way around the deny list; a skip reason of its own, since `detail` already names the file.
+- **Trade-off:** a pattern can be made to take very long, like one in a `.gitignore`. The process that scans is then stopped after 60 s.
+
+## 43. git reads commits, and nothing else
+
+- **Decision:** `repo-intel diff` compares the working tree with a commit and lists what depends on the changes. It uses three commands of git: `rev-parse`,
+  `merge-base` and `ls-tree` (and `ls-files` for a sparse checkout). They run in a new temporary directory with a `config` that we write, and with copies of `HEAD` and the
+  branches and tags. Of the repository itself, git only opens `.git/objects`. The files of the working tree are read and hashed by our own code, through `resolveInRepo()`.
+- **Why not the settings one by one:** the documentation of git 2.55 was searched for all that can start a program or open another place. For what `git diff` does, these are `core.fsmonitor`,
+  `core.hooksPath` and `hook.<name>.command` (`post-index-change`), `diff.external`, `diff.<driver>.command`, `diff.<driver>.textconv`, `filter.<driver>.clean` and `.process`, `core.pager`,
+  `pager.<command>`, `core.attributesFile`, `core.excludesFile`, `core.worktree`, `diff.orderFile`, the settings of every submodule, and for a missing object in a partial clone also
+  `remote.<name>.url` with `protocol.ext.allow`, `core.sshCommand`, `core.gitProxy` and `credential.helper`. The names of filters and drivers are up to the repository, so `-c` cannot turn them
+  off without knowing them, and `.git/info/attributes` is always read. `include.path` cannot be turned off at all: it opens `//server/share/x`, on Windows with the credentials of the
+  user (tried with a named pipe). git itself says that a `.git` that is not trusted has to be cloned first. So git does not get to see it.
+- **Once more by name:** every call still has `--no-pager`, `--no-replace-objects` and `-c` for `core.fsmonitor`, `core.hooksPath`, `core.attributesFile`, `core.excludesFile`, `core.pager`, `core.sshCommand`,
+  `protocol.allow`, `gc.auto`, `maintenance.auto` and `core.multiPackIndex` (a file of it can name packs elsewhere). All variables `GIT_*` are removed from the environment, for example those of a hook, and
+  `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_ATTR_NOSYSTEM`, `GIT_NO_LAZY_FETCH`, `GIT_ALLOW_PROTOCOL`, `GIT_OPTIONAL_LOCKS` and `GIT_TERMINAL_PROMPT` are set.
+  `--no-ext-diff` and `--no-textconv` are not there, since none of these commands makes a diff. Lists come with `-z`.
+- **What git could follow is checked first:** a link anywhere in `objects` or among what is copied is refused, and so is `objects/info/alternates`, however it is spelled. The list of the newer format for branches (`reftable/tables.list`) may only have names of files in its own directory. If `.git` is a file, it is followed only for a linked
+  working tree: to a directory `worktrees/<name>` on a drive of this computer, without a link on the way, that names this working tree in turn.
+- **The program** is searched in `PATH` by our own code: Windows would first take a `git.exe` from the current directory. Relative entries and those in the repository do not count, such as `node_modules/.bin`.
+- **The name of a commit** may have `~2` and `^` at its end, but cannot start with `-` or `^`, and has no `..`, `:`, `{`, spaces or wildcards. It also comes after `--end-of-options`. Later commands only get the
+  hash that git gave back.
+- **What counts as a change:** staged or not. `--base main` compares with the last common commit, so that what others did on `main` does not count. A file has not changed if the commit has it with the line ends of Unix and the disk with those of Windows, nor if its name
+  differs in case only, except on Linux. New is what is in the index of repo-intel but not in the commit; files that `.gitignore` names are in neither. For a deleted file, the relative imports that lead nowhere now are followed,
+  since the index has already forgotten the target.
+- **Rejected alternatives:** `git diff` or `git status` with everything turned off by name, see above; to read objects and packs with our own code; a copy of the index of git, which would be faster, but can name paths outside
+  and makes git look at the working tree, also through links; a tool for MCP or a route of the HTTP server, which nobody asked for: a request would start processes.
+- **Trade-off:** all source files are read, about 0.9 s for this repository. Not supported, each with a message: objects that are borrowed from another repository, a `.git` of a submodule, a directory below the top of the working tree. git
+  still parses the objects of a repository that is not trusted: at most 60 s for each command and 128 MiB of file names, about a million files. Copies made with Git LFS or `working-tree-encoding` always count as changed. A new file that is not in the index of repo-intel yet is not listed.
+  Aliases that led to a deleted file are not followed.
+
+## 44. `watch` starts an update, and an update locks the index
+
+- **Decision:** `watchIndex()` runs `updateIndex()`, waits until the system reports a change, and runs it again. What was reported only decides whether to start; the scan always looks at the whole repository. It starts when
+  nothing has changed for 0.2 s, or after 2 s if there is no end to it, and pauses for as long as the last update took (2 s at most), so that it does not work all the time.
+- **What does not start one:** names on the deny list, so also `.repo-intel`; what the last scan has left out as ignored; an index in another place of the repository, and the temporary files of a scan; and new content of files that
+  are neither source code nor JSON, `.gitignore` or `pnpm-workspace.yaml`. That a file appears or disappears always counts, because an import can lead to it. The patterns are not evaluated again:
+  the result of the scan has the list. If that list changes, one more update follows, since something may have been missed.
+- **The lock:** `updateIndex()` takes it, so it holds for `index`, `watch` and `POST /api/reindex` alike. It is an exclusive transaction on an empty database next to the index, `index.db-lock`. A link to an index has the same lock as the index. The system gives it back however
+  the process ends, unlike a file that only has to exist. `index` fails at once if the lock is taken, the server answers 409, and `watch` tries again every second.
+- **Embedding** does not hold up new code: after a change, it stops at the end of the batch, and goes on after the next scan. If there is no model, `watch` says so once and goes on without.
+- **On Linux,** `tree-watcher.ts` watches each directory by itself, without links and without what is ignored or cannot be read. Before every update it goes through all of them again and knows each by its inode and its time of birth, so that nothing is lost
+  if a directory was replaced. With `recursive`, Node.js 26.15 does watch what a link leads to, wherever that is, and goes on with the old directory after such a replacement; both were seen in the first review. A test looks into
+  `/proc/self/fdinfo` to see what is watched. Windows and macOS report a whole tree and do not follow links. Every 5 s, all systems check whether the repository is still the same directory.
+- **Problems:** the first update has to succeed, as with `index`. Later ones are only logged, since the next change is another chance, for example while someone edits `repo-intel.json`. If the repository is gone, `watch` ends with 1,
+  and `updateIndex()` does not bring it back as an empty one. If only the process that scans was ended, the scan is tried again.
+- **Why:** a rescan without changes takes about half a second, so there is no need to work out from single reports what has happened, which differs between systems and is never complete.
+- **Rejected alternatives:** `chokidar`, a new dependency for what Node.js can do; polling, which costs the half second again and again; a lock that `watch` keeps all the time, so that nobody else could update;
+  a file with the number of a process, which means nothing in another container or after a restart; `serve --watch`: run both next to each other, readers see every update.
+- **Trade-off:** on Linux, one watch is needed for each directory, and the system limits their number (`fs.inotify.max_user_watches`). If there are not enough, `watch` ends with the error `ENOSPC`. In WSL2, changes below `/mnt` are not reported. After a second Ctrl+C the
+  lock is free, although the process that scans may need a moment to end; SQLite keeps their writes apart. Whoever calls `scanRepo()` or `scanIsolated()` directly has to take care of the lock.

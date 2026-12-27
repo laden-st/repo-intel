@@ -24,6 +24,11 @@ const DRIVE_SEGMENT = /(?:^|[\\/])[A-Za-z]:/;
 const WINDOWS_ALIAS =
   /[. ](?:\/|$)|(?:^|\/)(?:con|prn|aux|nul|com[\d¹²³]|lpt[\d¹²³]|conin\$|conout\$)[. ]*(?:[.:/]|$)/i;
 
+/** Whether Windows takes a name in this path for another one, or for a device. */
+export function hasWindowsAlias(path: string): boolean {
+  return process.platform === "win32" && WINDOWS_ALIAS.test(path);
+}
+
 /** Answers before the resolver runs, because it opens a path before anyone can reject it. */
 export interface Lookups {
   /**
@@ -146,7 +151,7 @@ export function hasDrive(path: string): boolean {
 
 /** Whether Windows takes a path for something else than a file with this name. */
 function isForeign(path: string): boolean {
-  return hasDrive(path) || (process.platform === "win32" && WINDOWS_ALIAS.test(path));
+  return hasDrive(path) || hasWindowsAlias(path);
 }
 
 /**

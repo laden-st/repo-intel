@@ -1,6 +1,7 @@
 export { createCoreIndexer, INDEXER_VERSION } from "./ast/indexer.ts";
 export * from "./contracts.ts";
 export { locateIndex, openExistingIndex } from "./db/location.ts";
+export { IndexBusyError } from "./db/lock.ts";
 export { openDatabase, type OpenDatabaseOptions, type OpenedDatabase } from "./db/open.ts";
 export { openIndexReader, type IndexReader } from "./db/reader.ts";
 export { Database } from "./db/sqlite.ts";
@@ -29,10 +30,12 @@ export {
   getImpactRadius,
   type DependencyOptions,
 } from "./graph/dependencies.ts";
+export { getDiffImpact, type DiffOptions } from "./graph/diff.ts";
 export { resolveExportChain } from "./graph/exports.ts";
 export { findSymbols, MAX_SYMBOL_LIMIT, type FindSymbolsOptions } from "./graph/symbols.ts";
 export { InterruptedError, scanIsolated, type IsolatedScanOptions } from "./scan/isolated.ts";
 export { updateIndex, type UpdateIndexOptions } from "./scan/update.ts";
+export { watchIndex, type WatchIndexOptions } from "./scan/watch.ts";
 export { validateCitation } from "./search/citation.ts";
 export { embedPendingChunks, MAX_BATCH_SIZE, type EmbedOptions } from "./search/embed.ts";
 export {

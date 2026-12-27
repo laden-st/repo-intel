@@ -260,6 +260,87 @@ test("an object is followed through the variables that hold it", () => {
   ]);
 });
 
+test("an object goes through Object.freeze() and the like, and into others", () => {
+  const names = (source: string) => exportsOf(source).map(([name, local]) => `${name} ${local}`);
+  const both = [`${WHOLE} *`, "a a", "b x"];
+  for (const source of [
+    "module.exports = Object.freeze({ a, b: x });",
+    "module.exports = Object.freeze(Object.seal({ a, b: x }));",
+    "module.exports = Object.assign({ a, b: x }, other);",
+  ]) {
+    assert.deepEqual(names(source), both, source);
+  }
+  assert.deepEqual(names("const api = Object.freeze({ a, b: x });\nmodule.exports = api;"), [
+    "a a",
+    "b x",
+    `${WHOLE} api`,
+  ]);
+  // Nothing is in it, so the value is the call.
+  assert.deepEqual(names("module.exports = Object.assign({}, other);"), [`${WHOLE} null`]);
+
+  const base = 'const base = { a, ...require("./b") };\n';
+  assert.deepEqual(exportsOf(`${base}module.exports = { b, ...base, a: x };`), [
+    [WHOLE, "*", null],
+    ["b", "b", null],
+    ["star", null, "./b"],
+    ["a", "x", null],
+  ]);
+  assert.deepEqual(names("exports.a = a;\nmodule.exports = { ...module.exports, b: x };"), both);
+  assert.deepEqual(names("exports.a = a;\nmodule.exports = { ...exports, b: x };"), both);
+});
+
+test("the prototype of an object is no export", () => {
+  assert.deepEqual(exportsOf("module.exports = { __proto__: null, a };"), [
+    [WHOLE, "*", null],
+    ["a", "a", null],
+  ]);
+  assert.deepEqual(exportsOf("exports.__proto__ = base;"), []);
+});
+
+test("a value that is exported twice leads to its declaration, or to none", (t) => {
+  const twice = "exports.get = () => {};\nexports.alias = exports.get;\n";
+  const db = indexFiles(t, {
+    "clear.cjs": twice,
+    "function.cjs": `function get() {}\n${twice}`,
+    "destructured.cjs": `const { x: [get] } = y;\n${twice}`,
+    "object.cjs": "function f() {}\nconst o = { f: function () {} };\nexports.g = o.f;\n",
+    "replaced.cjs": `${twice}exports.get = get2;\nfunction get2() {}\n`,
+    "member.cjs": "module.exports = { f() {} };\nmodule.exports.g = module.exports.f;\n",
+    "spread.cjs": "function f() {}\nconst o = { f() {} };\nmodule.exports = { ...o };\n",
+    "declared.cjs": "function f() {}\nexports.f = f;\nexports.g = exports.f;\n",
+  });
+  assert.deepEqual(
+    [
+      ["clear.cjs", "alias"],
+      ["function.cjs", "alias"],
+      ["destructured.cjs", "alias"],
+      ["object.cjs", "g"],
+      ["replaced.cjs", "alias"],
+      ["member.cjs", "g"],
+      ["spread.cjs", "f"],
+      ["declared.cjs", "g"],
+    ].map(([path = "", name = ""]) => follow(db, path, name)),
+    [
+      "clear.cjs#alias function get",
+      "function.cjs#alias",
+      "destructured.cjs#alias",
+      "object.cjs#g",
+      "replaced.cjs#alias",
+      "member.cjs#g function f",
+      "spread.cjs#f",
+      "declared.cjs#g function f",
+    ],
+  );
+  const isExported = findSymbols(db, "get").filter(({ path }) => path === "function.cjs");
+  assert.deepEqual(
+    isExported.map(({ startLine, exported }) => [startLine, exported]),
+    [
+      [1, false],
+      [2, true],
+    ],
+  );
+});
+
 test("a file with an export is no CommonJS file, one with an import can be", () => {
   const assignment = "module.exports = { b };\nexports.c = 1;\n";
   for (const statement of ["export {};", "export const a = 1;", "export * from './a';"]) {
@@ -481,6 +562,11 @@ test("a hostile CommonJS file neither ends the scan nor holds it up", () => {
   assert.equal(parseFile("b.cjs", again).exports.length, 3);
   const chain = `exports.x = ${"exports.y = ".repeat(2000)}1;\nexports.z = ${"a.".repeat(3000)}b;`;
   assert.ok(parseFile("c.cjs", chain).exports.length <= 4);
+  const growing = Array.from(
+    { length: 20_000 },
+    (_, i) => `const o${i + 1} = { ...o${i}, x${i}: 1 };`,
+  );
+  assert.ok(parseFile("g.cjs", `const o0 = {};\n${growing.join("\n")}\nmodule.exports = o20000;`));
   const odd = "exports[''] = 1;\nexports.__proto__ = 1;\nexports['*'] = 1;\nexports.#x = 1;\n";
   assert.ok(parseFile("d.cjs", odd));
   for (const { name } of parseFile("e.cjs", "exports[''] = 1;\nexports.__proto__ = 1;").symbols) {

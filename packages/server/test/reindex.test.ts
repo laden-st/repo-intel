@@ -11,6 +11,7 @@ import {
   TRANSFORMERS_SPACE,
 } from "@repo-intel/core";
 
+import { lockIndex } from "../../core/src/db/lock.ts";
 import {
   createFakeEmbedder,
   createTempDirectory,
@@ -45,6 +46,16 @@ test("a second reindex at the same time is refused, and a later one is not", asy
   assert.deepEqual(answers.map(({ status }) => status).toSorted(), [200, 409, 409]);
   const refused = answers.filter(({ status }) => status === 409);
   for (const answer of refused) assert.equal(errorOf(answer).code, "REINDEX_RUNNING");
+  resultOf(await send(server, "/api/reindex", POST));
+});
+
+test("a reindex is refused while another program updates the index", async (t) => {
+  const { server, repo } = await startTestServer(t);
+  const unlock = lockIndex(join(repo, ".repo-intel/index.db"));
+  const answer = await send(server, "/api/reindex", POST);
+  unlock();
+  assert.deepEqual([answer.status, errorOf(answer).code], [409, "REINDEX_RUNNING"]);
+  assert.match(errorOf(answer).message, /by another program/);
   resultOf(await send(server, "/api/reindex", POST));
 });
 

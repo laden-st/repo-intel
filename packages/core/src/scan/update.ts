@@ -1,7 +1,10 @@
+import { existsSync } from "node:fs";
+
 import type { EmbedResult, IndexResult, VectorStatus } from "../contracts.ts";
 import { locateIndex, prepareIndexDirectory } from "../db/location.ts";
+import { lockIndex } from "../db/lock.ts";
 import { openDatabase, type OpenedDatabase } from "../db/open.ts";
-import type { RepoRoot } from "../fs/paths.ts";
+import { PathError, type RepoRoot } from "../fs/paths.ts";
 import { embedPendingChunks } from "../search/embed.ts";
 import type { Embedder } from "../search/embedder.ts";
 import { InterruptedError, scanIsolated } from "./isolated.ts";
@@ -18,6 +21,8 @@ export interface UpdateIndexOptions {
   loadEmbedder?: (() => Promise<Embedder>) | undefined;
   /** Chunks to embed at a time. */
   batchSize?: number | undefined;
+  /** Asked while embedding, after each batch. If true, the rest is left for the next update. */
+  isPaused?: (() => boolean) | undefined;
   /** Gets progress and problems that do not stop the update. */
   log: (message: string) => void;
 }
@@ -27,7 +32,8 @@ export interface UpdateIndexOptions {
  * is new. A failure to embed is reported in the result and leaves the index usable, because vectors
  * are an addition to it.
  *
- * Rejects with `InterruptedError` if the signal aborts the scan.
+ * Rejects with `InterruptedError` if the signal aborts the scan, and with `IndexBusyError` if the index is
+ * being updated already, by this program or another one.
  */
 export async function updateIndex({
   root,
@@ -35,18 +41,23 @@ export async function updateIndex({
   signal,
   loadEmbedder,
   batchSize,
+  isPaused,
   log,
 }: UpdateIndexOptions): Promise<IndexResult> {
+  // It can be gone since it was opened. The directory of the index would bring it back, but empty.
+  if (!existsSync(root.path)) throw new PathError("NOT_FOUND", root.path);
   const location = locateIndex(root, dbPath);
   prepareIndexDirectory(location, dbPath === undefined);
-  // Opened with sqlite-vec even if nothing is embedded: a deleted chunk has to take its vector along.
-  const opened = openDatabase(location);
+  const unlock = lockIndex(location);
+  let opened: OpenedDatabase | undefined;
   try {
+    // Opened with sqlite-vec even if nothing is embedded: a deleted chunk has to take its vector along.
+    opened = openDatabase(location);
     const { result, restarts } = await scanIsolated({ db: opened.db, location, root, signal, log });
     const outcome = { scan: result, restarts, vectors: opened.vectors };
     if (!loadEmbedder) return { ...outcome, embed: null, embedError: null };
     try {
-      const embed = await embedAll(opened, loadEmbedder, { signal, batchSize, log });
+      const embed = await embedAll(opened, loadEmbedder, { signal, batchSize, isPaused, log });
       return { ...outcome, embed, embedError: null };
     } catch (error) {
       const embedError = signal.aborted ? new InterruptedError().message : toMessage(error);
@@ -54,14 +65,20 @@ export async function updateIndex({
       return { ...outcome, embed: null, embedError };
     }
   } finally {
-    opened.db.close();
+    opened?.db.close();
+    unlock();
   }
 }
 
 async function embedAll(
   { db, vectors }: { db: OpenedDatabase["db"]; vectors: VectorStatus },
   loadEmbedder: () => Promise<Embedder>,
-  { signal, batchSize, log }: Pick<UpdateIndexOptions, "signal" | "batchSize" | "log">,
+  {
+    signal,
+    batchSize,
+    isPaused,
+    log,
+  }: Pick<UpdateIndexOptions, "signal" | "batchSize" | "isPaused" | "log">,
 ): Promise<EmbedResult> {
   if (vectors.vectorMode !== "available") throw new Error(vectors.reason);
   signal.throwIfAborted();
@@ -81,6 +98,7 @@ async function embedAll(
     vectors,
     embedder,
     signal,
+    isPaused,
     onProgress,
     ...(batchSize !== undefined && { batchSize }),
   });

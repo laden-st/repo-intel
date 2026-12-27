@@ -3,8 +3,8 @@
 Where the work stands, so that any session can go on from here. Decisions belong in
 [DECISIONS.md](DECISIONS.md); this file is only about what is done, what is next and what is not known.
 
-**Now:** M4a is done and committed on top of `b85bdde` (2026-12-27). Before it: M0 (`d9ac70c`, `c9ee0a4`), M1 (`ea8b7d8`,
-`6f8e815`), M2 (`d56ae8c`, `dc577b3`) and M3 (`b85bdde`). **Next step:** M4b, in a new session.
+**Now:** M4b is done and committed on top of `700d337` (2026-12-27). Before it: M0 (`d9ac70c`, `c9ee0a4`), M1 (`ea8b7d8`,
+`6f8e815`), M2 (`d56ae8c`, `dc577b3`), M3 (`b85bdde`) and M4a (`700d337`). **Next step:** M5, in a new session.
 
 ## Rules for every milestone
 
@@ -308,6 +308,62 @@ for example those that compilers write with `Object.defineProperty`, and those i
 
 **Not verified:** anything on macOS; the workflow, which has never run; a `jsconfig.json` of a real project; the page with a real repository near the upper limits.
 
+## M4b: done
+
+On top of `700d337`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
+**`INDEXER_VERSION` went from `"6"` to `"7"`,** only because of the fixes in `commonjs.ts` below: the next `index` parses every file once, and keeps the embeddings.
+
+| Check                                  | Windows 10                                                        | Linux (WSL2, Ubuntu 26.04)                                                                       |
+| -------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `pnpm typecheck`, `pnpm lint`          | exit 0                                                            | exit 0                                                                                           |
+| Tests: core, cli, mcp, server, web     | 290 + 29 + 25 + 28 + 20 = 392 pass, 0 fail, 36 skipped            | 291 + 43 + 30 + 34 + 20 = 418 pass, 0 fail, 10 skipped; one of them at the second try, see below |
+| Skipped                                | signals, modes of files and other things of Linux, the real model | only for Windows, the real model                                                                 |
+| `pnpm test:package`: 5 tests           | pass                                                              | pass                                                                                             |
+| Browsers: 8 scenarios, 2 ways to serve | Chromium, Firefox and WebKit: 48 pass                             | not run: no browsers there                                                                       |
+
+All suites ran one after the other.
+
+In the full run on Linux, "nobody has to read what serve and mcp print" failed. It closed the server's stderr and then expected an answer, and under load the server had not written all of it yet: 28 of 40 failed when many ran at once, and 0 of 40
+since the test reads to the end. Afterwards the suite of the command line ran once more. The cause is older than M4b, see the weak spots.
+
+**What is new**
+
+- **`repo-intel watch`** (ADR 44): `index`, and again after every change until Ctrl+C. What the system reports only starts an update; the scan always looks at everything. It does not react to `.repo-intel`, to what is ignored or
+  to its own files.
+- **One update at a time** (ADR 44): `index`, `watch` and `POST /api/reindex` share a lock, which the system gives back when a process ends. `index` fails if another program has it, the server answers 409, `watch` waits.
+  **This is a change:** two `index` at the same time used to work both.
+- **`repo-intel diff`** (ADR 43): what the changes since a commit can affect, with `--base main` for a whole branch. In the core it is `getDiffImpact()`; there is no MCP tool and no route for it.
+- **git without the settings of the repository** (ADR 43): it runs in a directory of its own, with our configuration and a copy of the branches and tags. Of the repository it opens nothing but the objects. Our own code compares the files.
+- **`repo-intel.json`** (ADR 42): `exclude`, with the patterns of `.gitignore`. It can do nothing else, and a mistake in it stops the scan.
+
+**What the reviews found, and is closed**
+
+- **Older than M4b:** an `index.db-journal` that comes with a repository could make `index` open a network path (ADR 24). In CommonJS files, `exports.b = exports.a` could lead to another declaration of the same name, and
+  the names in `Object.freeze({ … })` and `{ ...base }` were missing (ADR 40).
+- **In the first version of M4b:** on Windows, `INFO/alternates` in other letters sent git to a network path. On Linux, `watch` missed all changes in a directory that had been replaced, and watched `/usr` if a known
+  file had become a link to it; Node.js does that with `recursive`, so `tree-watcher.ts` does not use it there. A `.git/config` of spaces held up `diff` for minutes. A link given with `--db` led to endless updates.
+
+**Changed files:** new are `core/src/git/{program,snapshot,changes}.ts`, `core/src/graph/diff.ts`, `core/src/scan/{watch,tree-watcher}.ts`, `core/src/db/lock.ts`, `core/src/fs/config.ts`, `cli/src/commands/{diff,watch}.ts`, and the tests
+`config`, `diff`, `git`, `lock`, `watch` and `git-repo` in `core` and `diff` and `watch` in `cli`. Changed: `core/src/ast/{commonjs,indexer,lookups}.ts`, `core/src/{contracts,index}.ts`, `core/src/db/location.ts`, `core/src/fs/{policy,scan,walk}.ts`
+(`policy` only has two limits more), `core/src/graph/dependencies.ts`, `core/src/scan/{temporary,update}.ts`, `core/src/search/embed.ts`, `cli/src/{args,output,run}.ts`, `cli/src/commands/index.ts`, `server/src/errors.ts`, the tests `commonjs`, `helpers`,
+`args`, `index`, `programs`, `signals` and `reindex`; `ci.yml` (`fetch-depth`), both READMEs, ADR 7, 12, 22, 24, 25, 30 and 40, and 42 to 44, which are new.
+
+**Tried on real code:** `diff` lists the same files as git for the last two commits of this repository. `watch` followed a clone of it through checkouts and a stash, and ended with the same number of files as a new index. 794 installed CommonJS files were loaded and
+compared with what is found in them: 4220 names, none that is not there at runtime. The second review ran `watch` for 100 s at a time with random moves, replacements and links, and compared each result with a new index.
+
+**Weak spots**
+
+- **Nobody else has seen the fixes after the second review.** They are small, and each has a test: the check every 5 s survives an error, an ordinary journal is played back again, names that differ in case for deleted files, the names of reftables.
+- **`serve` and `mcp` end if nobody reads their stderr** and they have something to log (`EPIPE`), since M3. `watch` does the same. A client that closes stderr after the start would lose the server. Not changed here, since it is no part of M4b.
+- git still parses the objects of a repository that is not trusted. A hole in git itself would be one here.
+- What is swapped between the check and git, or between the check and `watch`, is not noticed (as in ADR 6).
+- `diff` reads all source files each time. It does not know a new file before it is indexed, nor who imported a deleted file through an alias.
+- After a second Ctrl+C or a `SIGKILL`, `diff` leaves a `repo-intel-git-*` directory in the temporary directory, and nothing removes it.
+- The tests of `watch` wait for real changes and take about 45 s. On a very slow machine, a wait of 20 s could be too short.
+
+**Not verified:** anything on macOS, where `watch` uses FSEvents; Ctrl+C in a real console of Windows; a real network share, or a drive that disappears; too few inotify watches; `watch` with the real embedding model;
+`diff` in a large repository (the time grows with the number of source files); the workflow, which has never run.
+
 ## What the planning phase found
 
 Tried with throwaway repositories outside of this one, `oxc-resolver` 11.25.1 and a local named pipe. What M0 settled is left
@@ -330,7 +386,7 @@ out; the numbers are those of Checkpoint 0.
 | **M1** Links, port (done)  | No link of a repository leads to the outside, not even a look | 0 visits for every link scenario, or the rest is listed in ADR 11; scans at most 15 % slower                      |
 | **M2** CI, browsers (done) | What was never run is run                                     | Signals pass on Linux; the page works in three browsers; the workflow is ready                                    |
 | **M3** One program (done)  | `repo-intel serve --ui` and `mcp`, installable                | The packed tarball works in an empty directory: index, search, serve, mcp                                         |
-| **M4** Features (M4a done) | `jsconfig`, CommonJS, k-hop, watch, git diff, configuration   | Each feature has tests and a run on a real repository                                                             |
+| **M4** Features (done)     | `jsconfig`, CommonJS, k-hop, watch, git diff, configuration   | Each feature has tests and a run on a real repository                                                             |
 | **M5** Acceptance          | Everything together                                           | All scenarios (CLI, HTTP, MCP, browser) pass on Windows and Linux; what is not verified is listed for the release |
 
 ### M4: features
@@ -339,7 +395,7 @@ Two checkpoints, because a commit with six features cannot be reviewed.
 
 - **M4a, the index (done):** `jsconfig.json`, `module.exports` and `exports.x` in CommonJS, k-hop focus in the graph, limits for
   drawing that count imports as well and files that are not indexed separately. One change of `INDEXER_VERSION` for all.
-- **M4b, the workflow:** `watch`, impact of a `git diff`, an optional configuration file.
+- **M4b, the workflow (done):** `watch`, impact of a `git diff`, an optional configuration file.
 - **Risks:** `watch` must not react to `.repo-intel` nor run next to a reindex. `git` in a repository that is not
   trusted can start programs through its configuration (`core.fsmonitor`, `diff.external`), which has to be switched off
   for each call. The configuration can only leave out more files: it never touches the deny list, the network or the
@@ -356,7 +412,7 @@ command on. No agents otherwise.
 
 | Item                 | Plan                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------ |
-| `INDEXER_VERSION`    | `"6"` since M4a                                                                            |
+| `INDEXER_VERSION`    | `"7"` since M4b                                                                            |
 | Schema               | Stays at version 3. Nothing planned needs a column                                         |
 | Port                 | 4783 since M1 (ADR 36)                                                                     |
 | `MAX_FILE_BYTES`     | Stays at 2 MiB. No finding speaks against it, and the 60 s limit for a file is tuned to it |
@@ -375,11 +431,10 @@ command on. No agents otherwise.
 
 ## Decisions of the owner
 
-| Needed     | Question                                                 | Recommendation                                     |
-| ---------- | -------------------------------------------------------- | -------------------------------------------------- |
-| any time   | Will there be a GitHub remote?                           | Without one, the workflow and macOS stay untested  |
-| any time   | Is the package to be published, and is its name free?    | Look it up first; then take out `private`, by hand |
-| before M4b | Are watch, git diff and a configuration file all wanted? | Yes, as M4b                                        |
+| Needed   | Question                                              | Recommendation                                     |
+| -------- | ----------------------------------------------------- | -------------------------------------------------- |
+| any time | Will there be a GitHub remote?                        | Without one, the workflow and macOS stay untested  |
+| any time | Is the package to be published, and is its name free? | Look it up first; then take out `private`, by hand |
 
 ## Open risks
 

@@ -11,6 +11,10 @@ export const MAX_GITIGNORE_BYTES = 1024 * 1024;
 /** Changes in a resolver configuration above this size are recognized by its stat data only. */
 export const MAX_CONFIG_BYTES = 1024 * 1024;
 
+/** For `repo-intel.json`. Every path in the repository is compared with every pattern in it. */
+export const MAX_PROJECT_CONFIG_BYTES = 64 * 1024;
+export const MAX_PROJECT_CONFIG_PATTERNS = 1000;
+
 const RESOLVER_CONFIG = /(?:^|\/)(?:[jt]sconfig[^/]*|package)\.json$/;
 
 const BINARY_SNIFF_BYTES = 8000;

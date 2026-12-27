@@ -103,27 +103,47 @@ export function getImpactRadius(
   maxDepth: number = Number.POSITIVE_INFINITY,
   { includeTypeOnly = true }: DependencyOptions = {},
 ): ImpactedFile[] {
+  assertDepth(maxDepth);
+  assertKnown(db, path);
+  return collectDependents(db, [path], maxDepth, { includeTypeOnly });
+}
+
+export function assertDepth(maxDepth: number): void {
   if (maxDepth !== Number.POSITIVE_INFINITY && !(Number.isInteger(maxDepth) && maxDepth >= 1)) {
     throw new RangeError(`maxDepth must be a positive integer or Infinity, got ${maxDepth}`);
   }
-  assertKnown(db, path);
+}
 
+/**
+ * The same for several files at once, with the distance to the closest one. `direct` are files that count
+ * as importers of one of them, although no stored import says so.
+ */
+export function collectDependents(
+  db: Database,
+  paths: Iterable<string>,
+  maxDepth: number,
+  { includeTypeOnly = true }: DependencyOptions = {},
+  direct: Iterable<string> = [],
+): ImpactedFile[] {
   const selectImporters = db.prepare(
     `SELECT DISTINCT files.path
      FROM imports JOIN files ON files.id = file_id
      WHERE resolved_path = ? AND (is_type_only = 0 OR ?)`,
   );
-  const visited = new Set([path]);
+  const visited = new Set(paths);
   const impacted: ImpactedFile[] = [];
-  let frontier = [path];
+  let frontier = [...visited];
   for (let depth = 1; depth <= maxDepth && frontier.length > 0; depth++) {
     const next: string[] = [];
+    const add = (importer: string): void => {
+      if (visited.has(importer)) return;
+      visited.add(importer);
+      next.push(importer);
+    };
+    if (depth === 1) for (const importer of direct) add(importer);
     for (const target of frontier) {
       for (const row of selectImporters.all(target, Number(includeTypeOnly))) {
-        const importer = String(row["path"]);
-        if (visited.has(importer)) continue;
-        visited.add(importer);
-        next.push(importer);
+        add(String(row["path"]));
       }
     }
     frontier = next.toSorted();

@@ -63,6 +63,43 @@ for (const [name, interrupt] of Object.entries(WAYS)) {
   });
 }
 
+/** Runs `watch` until a part of the repository is stored, or all of it if it is small. */
+async function startWatch(t: TestContext, { isLarge }: { isLarge: boolean }) {
+  const repo = createRepo(t, { "a.ts": "export {};\n" });
+  if (isLarge) writeManyFiles(repo);
+  const temporary = createTempDirectory(t);
+  const args = ["watch", "--repo", repo, "--no-vectors", "--json"];
+  const program = startProgram(t, CLI, args, { TMPDIR: temporary });
+  const location = join(repo, ".repo-intel/index.db");
+  await waitUntil("something is stored", () => countStored(location) > 0);
+  // Not much later it does nothing but wait.
+  if (!isLarge) await sleep(1500);
+  return { repo, temporary, program, location };
+}
+
+for (const isLarge of [true, false]) {
+  for (const name of ["SIGINT", "SIGTERM"] as const) {
+    for (const way of ["kill", "killGroup"] as const) {
+      const when = isLarge ? "in the first scan" : "while it waits";
+      test(`watch ends with 0 ${when}: ${name}, ${way}`, SIGNAL_TEST, async (t) => {
+        const { repo, temporary, program, location } = await startWatch(t, { isLarge });
+        const startedAt = performance.now();
+        program[way](name);
+        assert.deepEqual(await program.exited, { code: 0, signal: null });
+        assert.ok(performance.now() - startedAt < 5000);
+        assert.equal(program.hasProcesses(), false, "it ends after all that it has started");
+        assert.match(await program.stderr, /(?:^|\n)Stopped\n$/);
+        assert.deepEqual(readdirSync(temporary), []);
+        if (!isLarge) return;
+        const stored = countStored(location);
+        assert.ok(stored < MANY + 1, `${stored} files were stored`);
+        const next = await runJson(IndexResultSchema, "index", "--repo", repo, "--no-vectors");
+        assert.deepEqual([next.scan.unchanged, next.scan.indexed], [stored, MANY + 1]);
+      });
+    }
+  }
+}
+
 test("a second Ctrl+C does not wait for the process that scans", SIGNAL_TEST, async (t) => {
   const { repo, program, location } = await startIndex(t);
   // It cannot end now, like one that is stuck in the system.

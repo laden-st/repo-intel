@@ -63,7 +63,8 @@ async function refuses(
 
 test("does not write through a link that comes with the repository", async (t) => {
   await refuses(t, (repo, outside) => symlinkSync(outside, join(repo, ".repo-intel"), "junction"));
-  await inParallel(["", "-wal", "-shm", "-journal"], (suffix) =>
+  const files = ["", "-wal", "-shm", "-journal", "-lock", "-lock-journal"];
+  await inParallel(files, (suffix) =>
     refuses(t, (repo, outside) => {
       writeRepoFile(repo, ".repo-intel/.gitignore", "");
       // A directory link needs no privileges on Windows, and it stands for any link.

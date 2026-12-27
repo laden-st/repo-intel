@@ -1,4 +1,10 @@
-import { InterruptedError, PathError, type ApiError, type PathErrorCode } from "@repo-intel/core";
+import {
+  IndexBusyError,
+  InterruptedError,
+  PathError,
+  type ApiError,
+  type PathErrorCode,
+} from "@repo-intel/core";
 import { logInternalError, type Log } from "@repo-intel/mcp";
 import type { ErrorHandler } from "hono";
 import * as z from "zod";
@@ -53,6 +59,7 @@ function toHttpError(error: Error, log: Log): HttpError {
 
   // Core throws it for a limit or a depth that is out of range.
   if (error instanceof RangeError) return new HttpError(400, "BAD_REQUEST", error.message);
+  if (error instanceof IndexBusyError) return new HttpError(409, "REINDEX_RUNNING", error.message);
   if (error instanceof InterruptedError) return new HttpError(503, "STOPPING", error.message);
   logInternalError(error, log);
   return new HttpError(500, "INTERNAL", "Internal error. The log of the server says more");

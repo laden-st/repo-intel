@@ -1,7 +1,9 @@
 import { getHelp, parseCommandLine, UsageError } from "./args.ts";
+import { runDiff } from "./commands/diff.ts";
 import { runIndex } from "./commands/index.ts";
 import { runQuery } from "./commands/query.ts";
 import { runSearch } from "./commands/search.ts";
+import { runWatch } from "./commands/watch.ts";
 import { endWithReader, logError, writeText } from "./output.ts";
 
 export const EXIT_OK = 0;
@@ -22,8 +24,12 @@ export async function run(args: readonly string[]): Promise<number> {
         return EXIT_OK;
       case "index":
         return await runIndex(commandLine);
+      case "watch":
+        return await runWatch(commandLine);
       case "search":
         return await runSearch(commandLine);
+      case "diff":
+        return await runDiff(commandLine);
       // Loaded only here: no other command should wait for the HTTP server and the MCP library.
       case "serve": {
         const { runServer } = await import("@repo-intel/server");

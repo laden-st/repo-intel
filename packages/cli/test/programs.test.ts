@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 
 import { buildIndex, CLI, copyFixture } from "../../core/test/helpers.ts";
+import { waitUntil } from "../../core/test/processes.ts";
 import { parseCommandLine } from "../src/args.ts";
 import { inParallel, runCli } from "./helpers.ts";
 
@@ -40,11 +41,10 @@ test("nobody has to read what serve and mcp print", async (t) => {
   const exited = once(server, "exit");
   try {
     server.stdout.destroy();
+    // Read to the end, because the server also says here that nobody has read its address.
     let log = "";
-    for await (const chunk of server.stderr) {
-      log += String(chunk);
-      if (/connect to \S+\/mcp\n/.test(log)) break;
-    }
+    server.stderr.on("data", (chunk: Buffer) => (log += chunk.toString()));
+    await waitUntil("it serves", () => /connect to \S+\/mcp\n/.test(log));
     const [, url] = /connect to (\S+)\/mcp/.exec(log) ?? [];
     assert.equal((await fetch(`${url}/api/health`)).status, 200);
   } finally {

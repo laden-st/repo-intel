@@ -6,6 +6,7 @@ import type { Language, ScanResult, ScanWarning, SkippedPath } from "../contract
 import { createFileStore, type FileStamp, type FileStore, type KnownFile } from "../db/files.ts";
 import type { Database } from "../db/sqlite.ts";
 import { createTransactionBatch, withTransaction } from "../db/transaction.ts";
+import { PROJECT_CONFIG } from "./config.ts";
 import { PathError, resolveInRepo, type RepoRoot } from "./paths.ts";
 import {
   detectLanguage,
@@ -282,8 +283,8 @@ function isProvablyUnchanged(previous: KnownFile, stats: Stats): boolean {
 }
 
 /**
- * Every path counts. So does the content of `tsconfig*.json`, `jsconfig*.json`, `package.json` and the
- * `pnpm-workspace.yaml` at the root: two edits of the same length can share all timestamps. Other JSON
+ * Every path counts. So does the content of `tsconfig*.json`, `jsconfig*.json`, `package.json` and, at the
+ * root, of `pnpm-workspace.yaml` and `repo-intel.json`: two edits of the same length can share all timestamps. Other JSON
  * files, which a `tsconfig.json` may extend, count with their stat data, since a repository can hold
  * thousands of them.
  */
@@ -294,7 +295,8 @@ function recordTreeState(treeState: Hash, root: RepoRoot, entry: WalkEntry): voi
   }
   treeState.update(`${entry.path}\0`);
   const name = entry.path.toLowerCase();
-  const isConfig = name === WORKSPACE_MANIFEST || isResolverConfig(entry.path);
+  const isConfig =
+    name === WORKSPACE_MANIFEST || name === PROJECT_CONFIG || isResolverConfig(entry.path);
   if (entry.kind !== "unsupported" || !(isConfig || name.endsWith(".json"))) return;
   try {
     const file = join(root.path, entry.path);

@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { isNotFound } from "../fs/walk.ts";
 
-const PREFIX = "repo-intel-scan-";
+export const SCAN_DIRECTORY_PREFIX = "repo-intel-scan-";
 /** What `mkdtemp` makes of the prefix, and what a scan puts into such a directory. */
 const DIRECTORY_NAME = /^repo-intel-scan-[A-Za-z0-9]{6}$/;
 const JOURNAL_NAME = /^\d+\.jsonl$/;
@@ -33,7 +33,7 @@ export function createScanDirectory(log: (message: string) => void, parent = tmp
       if (DIRECTORY_NAME.test(name)) attempt(() => removeIfAbandoned(join(parent, name)));
     }
   });
-  return mkdtempSync(join(parent, PREFIX));
+  return mkdtempSync(join(parent, SCAN_DIRECTORY_PREFIX));
 }
 
 /** Leaves alone what belongs to someone else, is in use, or holds anything that is not from a scan. */
