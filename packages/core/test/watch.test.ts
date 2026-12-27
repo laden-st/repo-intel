@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import {
+import fs, {
   appendFileSync,
   chmodSync,
   existsSync,
@@ -13,7 +13,8 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { syncBuiltinESMExports } from "node:module";
+import { join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -69,8 +70,11 @@ async function startWatching(
     root,
     signal: controller.signal,
     log: (message) => logged.push(message),
-    onUpdate: (result) => updates.push(result),
     ...options,
+    onUpdate(result) {
+      updates.push(result);
+      options.onUpdate?.(result);
+    },
   });
   // Whoever is interested waits for it.
   ended.catch(() => {});
@@ -112,6 +116,36 @@ async function startWatching(
     waitForFiles: (...paths) =>
       waitUntil(`${paths.join(", ")} are indexed`, () => files().join() === paths.join()),
   };
+}
+
+/**
+ * Notes what the system reports to every watcher that is created from now on, before that watcher reacts to it.
+ * It listens to the same watchers, because another one would make libuv start its stream of macOS again.
+ */
+function recordEvents(t: TestContext): { note(text: string): void; list(): string } {
+  const { watch } = fs;
+  const lines: string[] = [];
+  const startedAt = performance.now();
+  const note = (text: string): void => {
+    lines.push(`  ${Math.round(performance.now() - startedAt)} ms: ${text}`);
+  };
+  let root: string | undefined;
+  const mocked = t.mock.method(fs, "watch", (path: string, options: { recursive: boolean }) => {
+    const inRepo = relative((root ??= path), path);
+    const watcher = watch(path, options);
+    watcher.on("change", (type, name) => {
+      note(`${type} ${name === null ? "without a name" : join(inRepo, String(name))}`);
+    });
+    watcher.on("error", (error) => note(`error in "${inRepo}": ${error.message}`));
+    return watcher;
+  });
+  // `tree-watcher.ts` imports it by name.
+  syncBuiltinESMExports();
+  onCleanup(t, () => {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  });
+  return { note, list: () => lines.join("\n") };
 }
 
 const SOURCE = "export const x = 1;\n";
@@ -180,11 +214,16 @@ test("does not react to what makes no difference, least of all to itself", async
     });
   }
   const dbPath = join(repo, "tmp/index");
-  const { rest, updates, files, stop } = await startWatching(t, repo, { dbPath });
+  const events = recordEvents(t);
+  const { rest, updates, files, stop } = await startWatching(t, repo, {
+    dbPath,
+    onUpdate: () => events.note("(an update is done)"),
+  });
   await rest();
   const before = updates.length;
-  assert.ok(before <= 3, `${before} updates for nothing`);
+  assert.ok(before <= 3, `${before} updates for nothing:\n${events.list()}`);
 
+  events.note("(the files change)");
   appendFileSync(join(repo, "README.md"), "text\n");
   appendFileSync(join(repo, "types.d.ts"), "// comment\n");
   writeRepoFile(repo, ".git/index", "x");
@@ -196,7 +235,11 @@ test("does not react to what makes no difference, least of all to itself", async
   writeRepoFile(repo, ".env", "SECRET=1\n");
   await rest();
   // Two directories are new, `.repo-intel` and `dist`, but both are never indexed.
-  assert.equal(updates.length, before);
+  assert.equal(
+    updates.length,
+    before,
+    `${updates.length - before} updates too many, after these events:\n${events.list()}`,
+  );
 
   // A name that only starts like that of the index is something else.
   writeRepoFile(repo, "tmp/index.ts", SOURCE);

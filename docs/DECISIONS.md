@@ -671,7 +671,8 @@
   runner. `pnpm e2e` builds the page and opens it twice: from the server itself, as `serve --ui` does, and through `vite preview` in
   front of it. The same scenarios run in Chromium, Firefox and WebKit, each in a browser of its own. A test fails if the page throws, writes an error to the
   console, asks another host or breaks its own policy. That the policy works is shown by code that a test
-  puts into the page: each attempt has to be reported as refused, and none may have an effect.
+  puts into the page: each attempt has to be reported as refused, and none may have an effect. If the page does not open, the test
+  shows what the browser and the server have seen of each request.
 - **Signals** are tested with processes in a group of their own, so that a test sees whether one is left behind. For a second
   signal, something has to hold up the first: the process that scans is halted with `SIGSTOP`, or the embedding library is
   replaced by one that never finishes loading. Both servers answer a second signal, whichever it is, with exit code 130. On
@@ -682,6 +683,7 @@
 - **CI:** Linux, Windows and macOS with the lowest supported Node.js, a token that can only read, no secrets, and actions
   pinned by commit. The browsers are downloaded in a step of their own, since the package has no install script, and
   `allowBuilds` stays as it is. `pnpm audit` is a job of its own, so that a new advisory does not hide whether the code works.
+  If the tests of one package fail, those of the others and `pnpm test:package` still run, and the job fails all the same.
 - **Why:** the page, the signals and everything on Linux had never been run by a test. The first runs found a tab lost in
   Firefox, a violation of the policy at every start, and an import that leads to a wrong file on Linux.
 - **The package** is tested as it is installed: `pnpm test:package` packs it, adds it to an empty directory outside of this repository,

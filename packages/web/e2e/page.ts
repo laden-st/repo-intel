@@ -1,11 +1,14 @@
 // The built page in a real browser, in front of a real server.
 import assert from "node:assert/strict";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import type { BrowserType, Page } from "playwright";
+import { escapeControls } from "@repo-intel/core/terminal";
+import type { BrowserType, ConsoleMessage, Frame, Page, Request, Response } from "playwright";
 import { preview } from "vite";
 
 import type { RunningServer } from "../../server/src/serve.ts";
@@ -45,6 +48,7 @@ export async function openPage(
   front: Front,
   options: { repo?: string } = {},
 ): Promise<OpenedPage> {
+  const startedAt = performance.now();
   const isServed = front === "serve --ui";
   const { repo, server, logged } = await startTestServer(t, {
     ...options,
@@ -82,8 +86,16 @@ export async function openPage(
       window.refused.push(`${event.effectiveDirective} ${event.blockedURI}`);
     });
   });
-  const response = await page.goto(origin);
-  assert.equal(response?.status(), 200);
+  const loading = recordLoading(page, startedAt);
+  try {
+    const response = await page.goto(origin);
+    assert.equal(response?.status(), 200);
+  } catch (error) {
+    t.diagnostic(loading.describe(logged));
+    throw error;
+  } finally {
+    loading.stop();
+  }
   return {
     page,
     repo,
@@ -103,6 +115,103 @@ export async function openPage(
           logged: [],
         },
       );
+    },
+  };
+}
+
+/** What can make a browser wait for an answer, or treat it in another way. */
+const TOLD_HEADERS = ["content-type", "content-length", "transfer-encoding", "connection"];
+/** These only matter for the page itself. */
+const TOLD_PAGE_HEADERS = ["content-security-policy", "cross-origin-opener-policy"];
+const MAX_LINES = 80;
+const MAX_LINE_LENGTH = 400;
+
+const nameOf = (request: Request): string => `${request.method()} ${request.url()}`;
+
+/**
+ * Notes how a page is loaded, to be shown only if that fails. The servers run in this process, so it also sees which
+ * requests have reached them and which of these were answered.
+ */
+function recordLoading(
+  page: Page,
+  startedAt: number,
+): { describe(logged: readonly string[]): string; stop(): void } {
+  const lines: string[] = [];
+  const unfinished = new Map<unknown, string>();
+  const note = (text: string): void => {
+    lines.push(`${Math.round(performance.now() - startedAt)} ms: ${text}`);
+  };
+  const end = (request: Request, how: string): void => {
+    unfinished.delete(request);
+    note(`${how} ${nameOf(request)}`);
+  };
+  const listeners = {
+    request(request: Request) {
+      unfinished.set(request, `browser: ${nameOf(request)} (no response)`);
+      note(`request ${nameOf(request)} (${request.resourceType()})`);
+    },
+    response(response: Response) {
+      const request = response.request();
+      const headers = response.headers();
+      const isPage = request.resourceType() === "document";
+      const values = [...TOLD_HEADERS, ...(isPage ? TOLD_PAGE_HEADERS : [])]
+        .filter((header) => header in headers)
+        .map((header) => `${header}: ${headers[header]}`)
+        .join(" | ");
+      unfinished.set(request, `browser: ${nameOf(request)} (${response.status()}, but no end)`);
+      note(`response ${response.status()} ${nameOf(request)} [${values}]`);
+    },
+    requestfinished: (request: Request) => end(request, "finished"),
+    requestfailed: (request: Request) =>
+      end(request, `failed (${request.failure()?.errorText ?? "no reason"})`),
+    framenavigated: (frame: Frame) => note(`navigated to ${frame.url()}`),
+    domcontentloaded: () => note("domcontentloaded"),
+    load: () => note("load"),
+    console: (message: ConsoleMessage) => note(`console.${message.type()} ${message.text()}`),
+    pageerror: (error: Error) => note(`exception ${error.message}`),
+    crash: () => note("the page has crashed"),
+  };
+  // Each event has a type of its own, which gets lost in a list.
+  const entries = Object.entries(listeners) as ["request", (request: Request) => void][];
+  for (const [event, listener] of entries) page.on(event, listener);
+
+  const received = (message: unknown): void => {
+    const { request } = message as { request: IncomingMessage };
+    const what = `${request.method} ${request.headers.host}${request.url}`;
+    unfinished.set(request, `server: ${what} (not answered)`);
+    note(`server got ${what}`);
+  };
+  const answered = (message: unknown): void => {
+    const { request, response } = message as { request: IncomingMessage; response: ServerResponse };
+    unfinished.delete(request);
+    note(
+      `server sent ${response.statusCode} ${request.method} ${request.headers.host}${request.url}`,
+    );
+  };
+  note("page.goto");
+  subscribe("http.server.request.start", received);
+  subscribe("http.server.response.finish", answered);
+
+  return {
+    describe(logged) {
+      const left = lines.length - MAX_LINES;
+      const all = [
+        "How the page was loaded:",
+        ...lines.slice(0, MAX_LINES),
+        ...(left > 0 ? [`and ${left} more lines`] : []),
+        `Never finished: ${unfinished.size}`,
+        ...unfinished.values(),
+        `The server has logged: ${logged.length} lines`,
+        ...logged.slice(-10).map((line) => `log: ${line}`),
+      ];
+      return all
+        .map((line) => escapeControls(line.replaceAll(/\s+/g, " ")).slice(0, MAX_LINE_LENGTH))
+        .join("\n    ");
+    },
+    stop() {
+      for (const [event, listener] of entries) page.off(event, listener);
+      unsubscribe("http.server.request.start", received);
+      unsubscribe("http.server.response.finish", answered);
     },
   };
 }

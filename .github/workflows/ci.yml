@@ -44,9 +44,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
-      - run: pnpm test
-      # Builds the page and the package, and runs what a user would install.
-      - run: pnpm test:package
+      # Like `pnpm test`, but a package that fails does not keep the others from running. The step fails all the same.
+      - id: test
+        run: pnpm -r --no-bail run test
+      # Builds the page and the package, and runs what a user would install. Also after tests that failed, but not
+      # if something before them did, which skips them.
+      - if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: pnpm test:package
 
   browsers:
     name: Web UI in Chromium, Firefox and WebKit
