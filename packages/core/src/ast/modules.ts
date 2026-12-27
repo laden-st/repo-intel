@@ -13,7 +13,8 @@ import {
   type TSImportTypeQualifier,
 } from "oxc-parser";
 
-import type { ImportKind } from "../contracts.ts";
+import { WHOLE_MODULE, type ImportKind } from "../contracts.ts";
+import type { CommonJsExport } from "./commonjs.ts";
 import type { LineIndex } from "./lines.ts";
 
 const COMPUTED_SPECIFIER_LIMIT = 200;
@@ -30,11 +31,11 @@ export interface ParsedImport {
 }
 
 export interface ParsedExport {
-  /** `*` for `export * from`. */
+  /** `*` for `export * from`, `module.exports` for all that a CommonJS file exports. */
   exportName: string;
   /**
    * Name in this file, or in the source module when there is one. `*` for its namespace, null for
-   * an unnamed value and for `export * from`.
+   * an unnamed value and for `export * from`. `module.exports` for what `require()` returns.
    */
   localName: string | null;
   sourceSpecifier: string | null;
@@ -110,8 +111,7 @@ export function extractImports(program: Program, source: string, lines: LineInde
       });
     },
     CallExpression(node) {
-      if (node.callee.type !== "Identifier" || node.callee.name !== "require") return;
-      const specifier = node.arguments[0] && literalText(node.arguments[0]);
+      const specifier = requiredSpecifier(node);
       if (specifier === undefined) return;
       add(node, { specifier, kind: "require", isTypeOnly: false, importedNames: [] });
     },
@@ -121,7 +121,11 @@ export function extractImports(program: Program, source: string, lines: LineInde
 }
 
 /** What the file exports, in source order. An imported name that is exported counts as a re-export. */
-export function extractExports(program: Program, lines: LineIndex): ParsedExport[] {
+export function extractExports(
+  program: Program,
+  lines: LineIndex,
+  commonJs: readonly CommonJsExport[],
+): ParsedExport[] {
   const exports: ParsedExport[] = [];
   const bindings = importBindings(program);
   const localTypes = typeOnlyNames(program);
@@ -186,12 +190,12 @@ export function extractExports(program: Program, lines: LineIndex): ParsedExport
         }
         break;
       }
-      // `export = value`, which other files import as the default export.
+      // `export = value`, which is compiled to `module.exports = value`.
       case "TSExportAssignment": {
-        const { expression } = node;
+        const expression = withoutType(node.expression);
         add(
           node,
-          "default",
+          WHOLE_MODULE,
           expression.type === "Identifier" ? originOf(expression.name, false) : {},
         );
         break;
@@ -202,6 +206,7 @@ export function extractExports(program: Program, lines: LineIndex): ParsedExport
       }
     }
   }
+  for (const { range, exportName, ...origin } of commonJs) add(range, exportName, origin);
   return exports;
 }
 
@@ -210,7 +215,7 @@ type Origin = Partial<
 >;
 
 /** Where each imported name comes from, by its local name. */
-function importBindings(program: Program): Map<string, Required<Omit<Origin, "isStar">>> {
+export function importBindings(program: Program): Map<string, Required<Omit<Origin, "isStar">>> {
   const bindings = new Map<string, Required<Omit<Origin, "isStar">>>();
   for (const node of program.body) {
     if (node.type === "ImportDeclaration") {
@@ -227,7 +232,7 @@ function importBindings(program: Program): Map<string, Required<Omit<Origin, "is
     if (declaration?.type !== "TSImportEqualsDeclaration") continue;
     if (declaration.moduleReference.type !== "TSExternalModuleReference") continue;
     bindings.set(declaration.id.name, {
-      localName: "*",
+      localName: WHOLE_MODULE,
       sourceSpecifier: declaration.moduleReference.expression.value,
       isTypeOnly: declaration.importKind === "type",
     });
@@ -300,6 +305,28 @@ export function boundNames(pattern: BindingPattern): string[] {
         return boundNames(element.type === "RestElement" ? element.argument : element);
       });
   }
+}
+
+/** `value` in `value as Type` and the like. */
+export function withoutType(value: Expression): Expression {
+  let inner = value;
+  while (
+    inner.type === "TSAsExpression" ||
+    inner.type === "TSSatisfiesExpression" ||
+    inner.type === "TSTypeAssertion" ||
+    inner.type === "TSNonNullExpression"
+  ) {
+    inner = inner.expression;
+  }
+  return inner;
+}
+
+/** `x` in `require("x")`. */
+export function requiredSpecifier(node: Expression): string | undefined {
+  if (node.type !== "CallExpression") return undefined;
+  const { callee, arguments: values } = node;
+  if (callee.type !== "Identifier" || callee.name !== "require") return undefined;
+  return values[0] && literalText(values[0]);
 }
 
 /** The text of a string literal, or of a template literal without substitutions. */

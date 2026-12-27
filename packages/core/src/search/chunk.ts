@@ -96,7 +96,11 @@ function nest(symbols: readonly ParsedSymbol[]): Owner[] {
   for (const owner of owners) {
     while ((open.at(-1)?.endLine ?? Infinity) < owner.startLine) open.pop();
     while (open.length > 0 && (open.at(-1)?.endLine ?? 0) < owner.endLine) open.pop();
-    const siblings = open.at(-1)?.members ?? roots;
+    // The lines belong to the first one. Without this, thousands of functions in one line would be nested
+    // as deeply, one in the other.
+    const outer = open.at(-1);
+    if (outer?.startLine === owner.startLine && outer.endLine === owner.endLine) continue;
+    const siblings = outer?.members ?? roots;
     // Two declarations can share a line. It belongs to the first one.
     const startLine = Math.max(owner.startLine, (siblings.at(-1)?.endLine ?? 0) + 1);
     if (startLine > owner.endLine) continue;

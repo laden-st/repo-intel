@@ -15,6 +15,7 @@ import {
 } from "solid-js";
 
 import { api } from "../api.ts";
+import { count } from "../lib/layout.ts";
 import { load } from "../load.ts";
 import { Badge, PathLink, PathText, Request, toLines, Untrusted } from "./parts.tsx";
 
@@ -38,6 +39,11 @@ export function Inspector(props: {
   impact: Impact;
   depth: number | undefined;
   onDepth: (depth: number | undefined) => void;
+  /** How many imports around this file the graph shows, if it shows no more than that. */
+  hops: number | undefined;
+  /** The graph shows what is around another file. */
+  isAroundOther: boolean;
+  onHops: (hops: number | undefined) => void;
   onOpen: (path: string) => void;
   onClose: () => void;
 }) {
@@ -51,6 +57,14 @@ export function Inspector(props: {
           Close
         </button>
       </div>
+      <DistanceSelect
+        label="The graph shows"
+        all="all files"
+        describe={(hops) => `within ${count(hops, "import")} of it`}
+        value={props.hops}
+        other={props.isAroundOther ? "what is around another file" : undefined}
+        onChange={props.onHops}
+      />
       <Show when={props.cycleSize > 0}>
         <p class="border-l-4 border-double border-cycle pl-2">
           In an import cycle of {props.cycleSize} {props.cycleSize === 1 ? "file" : "files"}
@@ -107,7 +121,46 @@ function Section(props: ParentProps<{ title: string }>) {
   );
 }
 
-const DEPTHS = [1, 2, 3, 4];
+const DISTANCES = [1, 2, 3, 4];
+
+function DistanceSelect(props: {
+  label: string;
+  /** For no limit. */
+  all: string;
+  describe: (distance: number) => string;
+  value: number | undefined;
+  /** What is chosen, if it is none of the others. */
+  other?: string | undefined;
+  onChange: (distance: number | undefined) => void;
+}) {
+  return (
+    <label class="flex items-center gap-1.5">
+      {props.label}
+      <select
+        class="input"
+        onChange={(event) => props.onChange(Number(event.currentTarget.value) || undefined)}
+      >
+        <Show when={props.other}>
+          {(other) => (
+            <option value="other" selected>
+              {other()}
+            </option>
+          )}
+        </Show>
+        <option value="" selected={props.value === undefined && props.other === undefined}>
+          {props.all}
+        </option>
+        <For each={DISTANCES}>
+          {(distance) => (
+            <option value={distance} selected={props.value === distance}>
+              {props.describe(distance)}
+            </option>
+          )}
+        </For>
+      </select>
+    </label>
+  );
+}
 
 function ImpactSection(props: {
   impact: Impact;
@@ -123,24 +176,13 @@ function ImpactSection(props: {
             ? describeImpact(props.impact.files.length)
             : "What a change affects is not known"}
         </h3>
-        <label class="flex items-center gap-1.5">
-          Follow
-          <select
-            class="input"
-            onChange={(event) => props.onDepth(Number(event.currentTarget.value) || undefined)}
-          >
-            <option value="" selected={props.depth === undefined}>
-              all imports
-            </option>
-            <For each={DEPTHS}>
-              {(depth) => (
-                <option value={depth} selected={props.depth === depth}>
-                  {depth === 1 ? "1 import" : `${depth} imports`}
-                </option>
-              )}
-            </For>
-          </select>
-        </label>
+        <DistanceSelect
+          label="Follow"
+          all="all imports"
+          describe={(depth) => count(depth, "import")}
+          value={props.depth}
+          onChange={props.onDepth}
+        />
       </div>
       <Show when={props.impact.problem}>
         {(problem) => (

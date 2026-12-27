@@ -30,14 +30,98 @@ export interface Drawing {
   lines: GraphLine[];
 }
 
+/** Which part of the graph is shown: what is around a file, and of that the paths with a text. */
+export interface Part {
+  filter: string;
+  around?: Around | undefined;
+}
+
+/** What a file imports, and what imports it, over at most so many imports. */
+export interface Around {
+  path: string;
+  hops: number;
+}
+
+export function selectPart(graph: DependencyGraph, { filter, around }: Part): DependencyGraph {
+  return filterGraph(around ? selectAround(graph, around) : graph, filter);
+}
+
 /** The files whose path contains the text, ignoring case, and the imports between them. */
 export function filterGraph(graph: DependencyGraph, text: string): DependencyGraph {
   const wanted = text.trim().replaceAll("\\", "/").toLowerCase();
   if (wanted === "") return graph;
-  const nodes = graph.nodes.filter(({ path }) => path.toLowerCase().includes(wanted));
+  return pickFiles(graph, ({ path }) => path.toLowerCase().includes(wanted));
+}
+
+/**
+ * Follows the imports of a file, and those that lead to it, but never turns around on the way: two files
+ * that import the same helper have nothing to do with each other.
+ */
+export function selectAround(graph: DependencyGraph, { path, hops }: Around): DependencyGraph {
+  const near = new Set([path]);
+  const follow = (edges: Map<string, DependencyGraph["edges"]>, end: "from" | "to"): void => {
+    const visited = new Set([path]);
+    let last = [path];
+    for (let hop = 0; hop < hops && last.length > 0; hop++) {
+      const next = last.flatMap((file) => (edges.get(file) ?? []).map((edge) => edge[end]));
+      last = [...new Set(next)].filter((file) => !visited.has(file));
+      for (const file of last) visited.add(file);
+    }
+    for (const file of visited) near.add(file);
+  };
+  follow(
+    Map.groupBy(graph.edges, ({ from }) => from),
+    "to",
+  );
+  follow(
+    Map.groupBy(graph.edges, ({ to }) => to),
+    "from",
+  );
+  return pickFiles(graph, (file) => near.has(file.path));
+}
+
+function pickFiles(
+  graph: DependencyGraph,
+  isWanted: (file: DependencyGraph["nodes"][number]) => boolean,
+): DependencyGraph {
+  const nodes = graph.nodes.filter(isWanted);
   const paths = new Set(nodes.map(({ path }) => path));
   const edges = graph.edges.filter(({ from, to }) => paths.has(from) && paths.has(to));
   return { nodes, edges };
+}
+
+export function hasFile(graph: DependencyGraph, path: string): boolean {
+  return graph.nodes.some((node) => node.path === path);
+}
+
+/** How much there is to draw, or how much can be drawn. */
+export interface Size {
+  files: number;
+  /** One for each pair of files. */
+  imports: number;
+}
+
+export function isWithin({ files, imports }: Size, limit: Size): boolean {
+  return files <= limit.files && imports <= limit.imports;
+}
+
+export function sizeOf({ nodes, edges }: DependencyGraph): Size {
+  return { files: nodes.length, imports: edges.length };
+}
+
+/**
+ * What is drawn. If it is too much, files that are not indexed, such as declarations and JSON, make room for
+ * the others: nothing is known of what they import. Even then it can be too much. `center` is a file that
+ * stays in any case.
+ */
+export function fitGraph(
+  graph: DependencyGraph,
+  limit: Size,
+  center?: string,
+): { graph: DependencyGraph; leftOut: number } {
+  if (isWithin(sizeOf(graph), limit)) return { graph, leftOut: 0 };
+  const indexed = pickFiles(graph, ({ path, language }) => language !== null || path === center);
+  return { graph: indexed, leftOut: graph.nodes.length - indexed.nodes.length };
 }
 
 /** For every file in a cycle, which one it is. A file is in one at most. */
@@ -123,18 +207,42 @@ export function listDirectories(graph: DependencyGraph): string[] {
   return [...directories].toSorted();
 }
 
-/** The filter to use so that a file is drawn: the current one, if that is enough. */
-export function filterToShow(
+/**
+ * The part to show so that a file is drawn: the current one, if that is enough. Without a file it only
+ * matters whether the one that the part is around is still there.
+ */
+export function partToShow(
   graph: DependencyGraph,
-  path: string,
-  current: string,
-  maxFiles: number,
-): string {
-  const { nodes } = filterGraph(graph, current);
-  if (nodes.length <= maxFiles && nodes.some((node) => node.path === path)) return current;
-  if (graph.nodes.length <= maxFiles) return "";
-  const directory = path.slice(0, path.lastIndexOf("/") + 1);
-  return directory || path;
+  path: string | undefined,
+  current: Part,
+  limit: Size,
+): Part {
+  const isGone = current.around && !hasFile(graph, current.around.path);
+  const part = isGone ? { filter: current.filter } : current;
+  if (path === undefined) return part;
+  const isDrawn = (candidate: Part): boolean => {
+    const { graph: drawn } = fitGraph(selectPart(graph, candidate), limit, candidate.around?.path);
+    return isWithin(sizeOf(drawn), limit) && hasFile(drawn, path);
+  };
+  if (isDrawn(part)) return part;
+  if (part.around) return { filter: "", around: { path, hops: part.around.hops } };
+  const filters = ["", splitPath(path).directory, path];
+  return { filter: filters.find((filter) => isDrawn({ filter })) ?? path };
+}
+
+/**
+ * The part to show after the graph or the selected file has changed. What is around a file stays until
+ * another file is opened: a selected file that is merely not in it any more does not move the picture.
+ */
+export function followFile(
+  graph: DependencyGraph,
+  path: string | undefined,
+  last: string | undefined,
+  current: Part,
+  limit: Size,
+): Part {
+  const part = partToShow(graph, undefined, current, limit);
+  return part.around && path === last ? part : partToShow(graph, path, part, limit);
 }
 
 export interface SplitPath {

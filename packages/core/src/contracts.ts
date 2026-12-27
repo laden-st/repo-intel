@@ -215,9 +215,15 @@ export const ImpactedFileSchema = z.object({
 });
 export type ImpactedFile = z.infer<typeof ImpactedFileSchema>;
 
+/**
+ * The name of an export that is all of a CommonJS file: what it assigns to `module.exports`, and what
+ * `require()` returns. Node.js uses the same name between both kinds of modules.
+ */
+export const WHOLE_MODULE = "module.exports";
+
 const ExportRefSchema = z.object({
   path: RepoPathSchema,
-  /** `*` for the module namespace. */
+  /** `*` for the module namespace, or for a `module.exports` that is put together from its properties. */
   exportName: z.string(),
 });
 const ExportStepSchema = ExportRefSchema.extend({ line: LineSchema, endLine: LineSchema });
@@ -351,8 +357,8 @@ export const IndexStatusSchema = z.object({
   /** Every indexed file with a syntax error or on which the parser failed. */
   parseErrors: z.array(ParseErrorSchema),
   /**
-   * Every `tsconfig.json` that imports depend on and that could not be loaded, and the file that declares
-   * the packages of a monorepo, if it could not be understood.
+   * Every `tsconfig.json` or `jsconfig.json` that imports depend on and that could not be loaded, and the
+   * file that declares the packages of a monorepo, if it could not be understood.
    */
   brokenConfigs: z.array(RepoPathSchema),
 });

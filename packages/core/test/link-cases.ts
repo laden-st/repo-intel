@@ -17,6 +17,17 @@ export const withPaths = (paths: Record<string, string[]>): Json => ({
   compilerOptions: { paths },
 });
 
+/** The resolver is told which one to use, so both have to pass the same checks. */
+export const CONFIG_NAMES = ["tsconfig.json", "jsconfig.json"];
+
+/** The same files, but the `tsconfig.json` at the root has another name. */
+export function renameConfig<T>(files: Record<string, T>, name: string): Record<string, T> {
+  const entries = Object.entries(files);
+  return Object.fromEntries(
+    entries.map(([path, content]) => [path === "tsconfig.json" ? name : path, content]),
+  );
+}
+
 export type LinkCase = [
   name: string,
   /** For `createLinks()`. */
@@ -38,7 +49,7 @@ export function listLinkCases(path: string): LinkCase[] {
   ];
   const lib = { "lib/x.ts": "" };
   const linked = { "node_modules/pkg": "lib" };
-  return [
+  const cases: LinkCase[] = [
     ["a file", { "src/x.ts": path }, "./x"],
     ["a file without extension", { "src/x": path }, "./x"],
     ["a file by the name of the compiled one", { "src/x.tsx": path }, "./x.js"],
@@ -295,5 +306,51 @@ export function listLinkCases(path: string): LinkCase[] {
       "@x",
       { "tsconfig.json": { extends: "cfg" } },
     ],
+    // Where a `tsconfig.json` would be looked for.
+    ["jsconfig.json of the importer", { "src/jsconfig.json": path }, "@x"],
+    ["jsconfig.json of a directory", { "src/x/jsconfig.json": path }, "./x"],
+    ...[{ extends: "./app" }, { references: [{ path: "./app" }] }].map((config): LinkCase => [
+      `jsconfig.json, ${JSON.stringify(config)}`,
+      { "app/jsconfig.json": path },
+      "@x",
+      { "tsconfig.json": config },
+    ]),
+    [
+      "jsconfig.json of a package in extends",
+      { "node_modules/cfg/jsconfig.json": path },
+      "@x",
+      { "tsconfig.json": { extends: "cfg" } },
+    ],
+  ];
+  const configs: LinkCase[] = [
+    // A directory with the name of a file: the resolver goes on to the `tsconfig.json` in it.
+    ...["base.json", "base"].map((base): LinkCase => [
+      `extends ${base}, which is a directory`,
+      { "base.json/tsconfig.json": path },
+      "@x",
+      { "tsconfig.json": { extends: `./${base}` } },
+    ]),
+    [
+      "references to a directory with the name of a file",
+      { "app/tsconfig.json/tsconfig.json": path },
+      "@x",
+      { "tsconfig.json": { references: [{ path: "./app" }] } },
+    ],
+  ];
+  cases.push(...configs);
+  for (const config of CONFIG_NAMES) {
+    cases.push([`a directory ${config}`, { [`${config}/tsconfig.json`]: path }, "@x"]);
+  }
+  const withConfig = cases.filter(
+    ([, links, , files = {}]) => "tsconfig.json" in links || "tsconfig.json" in files,
+  );
+  return [
+    ...cases,
+    ...withConfig.map(([what, links, specifier, files = {}]): LinkCase => [
+      `${what}, with jsconfig.json`,
+      renameConfig(links, "jsconfig.json"),
+      specifier,
+      renameConfig(files, "jsconfig.json"),
+    ]),
   ];
 }

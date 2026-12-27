@@ -1,5 +1,6 @@
 import {
   ExportResolutionSchema,
+  WHOLE_MODULE,
   type CodeSymbol,
   type ExportResolution,
   type ExportStep,
@@ -22,7 +23,9 @@ interface Definition extends Visit {
 
 /**
  * Follows an export through any number of re-exports to the file that defines it, as the module
- * system does: a named export wins over `export *`, and `export *` never passes on `default`.
+ * system does: a named export wins over `export *`, and `export *` never passes on `default`. As in
+ * Node.js, `default` of a CommonJS file is its `module.exports`, and `require()` of an ES module gives its
+ * namespace. But `exports.default` comes first, as compilers and bundlers have it.
  */
 export function resolveExportChain(
   db: Database,
@@ -51,10 +54,16 @@ export function resolveExportChain(
       continue;
     }
 
-    const named = queries.namedExport(visit.path, visit.exportName);
+    const isDefault = visit.exportName === "default";
+    const named =
+      queries.namedExport(visit.path, visit.exportName) ??
+      (isDefault ? queries.namedExport(visit.path, WHOLE_MODULE) : undefined);
+    if (!named && visit.exportName === WHOLE_MODULE) {
+      definitions.set(key, { ...visit, exportName: "*", symbol: null });
+      continue;
+    }
     const candidates = named ? [named] : [];
-    if (!named && visit.exportName !== "default")
-      candidates.push(...queries.starExports(visit.path));
+    if (!named && !isDefault) candidates.push(...queries.starExports(visit.path));
 
     const next: Visit[] = [];
     for (const { line, endLine, localName, sourceSpecifier, ...entry } of candidates) {
@@ -62,7 +71,16 @@ export function resolveExportChain(
       const steps = [...visit.steps, step];
       const isTypeOnly = visit.isTypeOnly || entry.isTypeOnly;
       if (sourceSpecifier === null) {
-        const symbol = queries.symbol(visit.path, localName ?? "default", entry.isTypeOnly);
+        // Of the values without a name, only these are listed as `default`.
+        const isListed = entry.exportName === "default" || entry.exportName === WHOLE_MODULE;
+        const symbolName = localName ?? (isListed ? "default" : undefined);
+        // An ES module has each name once. In CommonJS, the value can be another than that of the name.
+        const isCommonJs = queries.namedExport(visit.path, WHOLE_MODULE) !== undefined;
+        const place = isCommonJs ? { line, endLine } : undefined;
+        const symbol =
+          symbolName === undefined
+            ? null
+            : queries.symbol(visit.path, symbolName, entry.isTypeOnly, place);
         // The namespace of the file itself is not one of its exports.
         const name = localName === "*" ? "*" : visit.exportName;
         definitions.set(key, { ...visit, exportName: name, steps, isTypeOnly, symbol });
@@ -137,18 +155,20 @@ function prepareQueries(db: Database) {
      WHERE path = ? AND export_name = ? AND is_star = ?
      ORDER BY is_type_only, exports.id`,
   );
-  const selectTarget = db.prepare(
-    `SELECT resolution, resolved_path
+  const selectTargets = db.prepare(
+    `SELECT specifier, resolution, resolved_path
      FROM imports JOIN files ON files.id = file_id
-     WHERE path = ? AND specifier = ? AND is_computed = 0
-     ORDER BY kind = 'require'
-     LIMIT 1`,
+     WHERE path = ? AND is_computed = 0
+     ORDER BY kind = 'require', imports.id`,
   );
+  /** All of a file at once: it can have thousands of `export *`. */
+  const targets = new Map<string, Map<string, { resolution: string; path: string | null }>>();
   const selectSymbol = db.prepare(
     `SELECT symbols.*, path
      FROM symbols JOIN files ON files.id = file_id
      WHERE path = ? AND name = ? AND parent_name IS NULL
-     ORDER BY (kind IN ('interface', 'type')) = ? DESC, symbols.id
+     ORDER BY (kind IN ('interface', 'type')) = ? DESC,
+              (start_line = ? AND end_line = ?) DESC, symbols.id
      LIMIT 1`,
   );
 
@@ -163,16 +183,30 @@ function prepareQueries(db: Database) {
       path: string,
       specifier: string,
     ): { resolution: string; path: string | null } | undefined {
-      const row = selectTarget.get(path, specifier);
-      if (!row) return undefined;
-      const target = row["resolved_path"];
-      return {
-        resolution: String(row["resolution"]),
-        path: target === null ? null : String(target),
-      };
+      let known = targets.get(path);
+      if (!known) {
+        known = new Map();
+        for (const row of selectTargets.all(path)) {
+          const name = String(row["specifier"]);
+          const target = row["resolved_path"];
+          if (known.has(name)) continue;
+          known.set(name, {
+            resolution: String(row["resolution"]),
+            path: target === null ? null : String(target),
+          });
+        }
+        targets.set(path, known);
+      }
+      return known.get(specifier);
     },
-    symbol(path: string, name: string, isTypeOnly: boolean): CodeSymbol | null {
-      const row = selectSymbol.get(path, name, Number(isTypeOnly));
+    /** Of several with this name, the one in this place is meant, or else the first. */
+    symbol(
+      path: string,
+      name: string,
+      isTypeOnly: boolean,
+      place = { line: 0, endLine: 0 },
+    ): CodeSymbol | null {
+      const row = selectSymbol.get(path, name, Number(isTypeOnly), place.line, place.endLine);
       return row ? toCodeSymbol(row) : null;
     },
   };

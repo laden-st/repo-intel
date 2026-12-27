@@ -14,7 +14,7 @@ import { createImportResolver, type ImportResolver, type ResolvedImport } from "
  * an `oxc-parser` upgrade that changes the tree. The next scan then parses every file again; chunks
  * that come out the same keep their embeddings.
  */
-export const INDEXER_VERSION = "5";
+export const INDEXER_VERSION = "6";
 
 const UNKNOWN_TARGET: ResolvedImport = { resolution: "unresolved", path: null };
 const PATHS_NOT_APPLIED = "Could not be loaded; its path aliases are not applied";
@@ -90,7 +90,7 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
   }
 }
 
-/** Of all files that can be broken, the others are named `tsconfig.json`. */
+/** Of all files that can be broken, the others are named `tsconfig.json` or `jsconfig.json`. */
 function declaresPackages(path: string): boolean {
   return path === WORKSPACE_MANIFEST || path === "package.json";
 }

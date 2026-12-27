@@ -7,6 +7,7 @@ import { ResolverFactory } from "oxc-resolver";
 
 import { createImportResolver } from "../src/ast/resolve.ts";
 import { relativeInside } from "../src/fs/paths.ts";
+import { MAX_CONFIG_BYTES } from "../src/fs/policy.ts";
 import {
   getFileDependencies,
   openRepoRoot,
@@ -23,7 +24,14 @@ import {
   openPipe,
   writeRepoFile,
 } from "./helpers.ts";
-import { createJsonRepo, listLinkCases, withPaths, type Json } from "./link-cases.ts";
+import {
+  CONFIG_NAMES,
+  createJsonRepo,
+  listLinkCases,
+  renameConfig,
+  withPaths,
+  type Json,
+} from "./link-cases.ts";
 
 const onWindows = process.platform === "win32";
 const UNRESOLVED = { resolution: "unresolved", path: null };
@@ -172,6 +180,46 @@ test("uses the closest tsconfig.json, but none from above the root", (t) => {
   assert.deepEqual(resolverFor(repo, "packages/p/src/b.ts")("@x"), file("packages/p/own.ts"));
 });
 
+test("uses the closest jsconfig.json, unless there is a tsconfig.json next to it", (t) => {
+  const repo = createRepo(t, {
+    "one.js": "",
+    "two.js": "",
+    "a.js": "",
+    "tsconfig.json": aliasConfig("./one.js"),
+    "jsconfig.json": aliasConfig("./two.js"),
+    "js/a.js": "",
+    "js/deep/a.ts": "",
+    "js/jsconfig.json": `{ // As editors write it.
+      "compilerOptions": { "baseUrl": "..", "paths": { "@x": ["two.js"], }, },
+    }`,
+    "js/ts/a.js": "",
+    "js/ts/tsconfig.json": "{}",
+    "broken/a.js": "",
+    "broken/tsconfig.json": "{",
+    "broken/jsconfig.json": aliasConfig("../two.js"),
+    "projects/jsconfig.json": JSON.stringify({ files: [], references: [{ path: "./app.json" }] }),
+    "projects/app.json":
+      '{ "compilerOptions": { "allowJs": true, "paths": { "@x": ["../two.js"] } } }',
+    "projects/a.js": "",
+    // For TypeScript, a directory is no such file.
+    "odd/tsconfig.json/tsconfig.json": aliasConfig("../../one.js"),
+    "odd/jsconfig.json": aliasConfig("../two.js"),
+    "odd/a.js": "",
+  });
+  const resolver = createImportResolver(openRepoRoot(repo));
+  const target = (importer: string, specifier = "@x") =>
+    resolver.resolve(importer, specifier, "static");
+  assert.deepEqual(target("a.js"), file("one.js"));
+  assert.deepEqual(target("js/a.js"), file("two.js"));
+  assert.deepEqual(target("js/deep/a.ts"), file("two.js"));
+  assert.deepEqual(target("js/a.js", "one"), file("one.js"), "by baseUrl");
+  assert.deepEqual(target("js/ts/a.js"), EXTERNAL);
+  assert.deepEqual(target("broken/a.js"), EXTERNAL, "the other one does not step in");
+  assert.deepEqual(target("projects/a.js"), file("two.js"));
+  assert.deepEqual(target("odd/a.js"), file("two.js"));
+  assert.deepEqual(resolver.brokenConfigs(), ["broken/tsconfig.json"]);
+});
+
 test("tells a broken alias from a missing package", (t) => {
   const repo = createRepo(t, {
     "tsconfig.json": '{ "extends": "./base.json" }',
@@ -278,11 +326,13 @@ test("a tsconfig.json can extend files and packages of the repository", (t) => {
   };
   for (const [base, files] of Object.entries(bases)) {
     const text = `// "extends"\n{ "extends": /* , */ [ "${base}", ], }`;
-    const resolver = createImportResolver(
-      openRepoRoot(createJsonRepo(t, { ...files, "tsconfig.json": text })),
-    );
-    assert.deepEqual(resolver.resolve("src/a.ts", "@base", "static"), file("src/b.ts"), base);
-    assert.deepEqual(resolver.brokenConfigs(), []);
+    for (const name of CONFIG_NAMES) {
+      const resolver = createImportResolver(
+        openRepoRoot(createJsonRepo(t, { ...files, [name]: text })),
+      );
+      assert.deepEqual(resolver.resolve("src/a.ts", "@base", "static"), file("src/b.ts"), base);
+      assert.deepEqual(resolver.brokenConfigs(), []);
+    }
   }
 
   // After a clone, nothing is installed.
@@ -575,18 +625,21 @@ test("a tsconfig.json that leads outside is not loaded, and reported", (t) => {
       },
     ],
   ];
-  for (const [name, files] of cases) {
-    const repo = createJsonRepo(t, {
-      "../outside/base.json": withPaths({ "@x": ["../repo/src/b.ts"] }),
-      ...files,
-    });
-    const root = openRepoRoot(repo);
-    const resolver = createImportResolver(root);
-    assert.deepEqual(resolver.resolve("src/a.ts", "@x", "static"), EXTERNAL, name);
-    assert.deepEqual(resolver.resolve("src/a.ts", "./b", "static"), file("src/b.ts"), name);
-    assert.notDeepEqual(resolver.brokenConfigs(), [], name);
-    const left = found.splice(0).filter((path) => relativeInside(root.path, path) === undefined);
-    assert.deepEqual(left, [], name);
+  for (const config of CONFIG_NAMES) {
+    for (const [what, files] of cases) {
+      const name = `${config}, ${what}`;
+      const repo = createJsonRepo(t, {
+        "../outside/base.json": withPaths({ "@x": ["../repo/src/b.ts"] }),
+        ...renameConfig(files, config),
+      });
+      const root = openRepoRoot(repo);
+      const resolver = createImportResolver(root);
+      assert.deepEqual(resolver.resolve("src/a.ts", "@x", "static"), EXTERNAL, name);
+      assert.deepEqual(resolver.resolve("src/a.ts", "./b", "static"), file("src/b.ts"), name);
+      assert.notDeepEqual(resolver.brokenConfigs(), [], name);
+      const left = found.splice(0).filter((path) => relativeInside(root.path, path) === undefined);
+      assert.deepEqual(left, [], name);
+    }
   }
 });
 
@@ -635,6 +688,32 @@ test(
         "@x",
       ],
       ["references", { "tsconfig.json": { references: [{ path }] } }, "@x"],
+      ...CONFIG_NAMES.flatMap((config): Case[] => [
+        [`a directory ${config}`, { [`${config}/tsconfig.json`]: { extends: path } }, "@x"],
+        [
+          `a directory ${config}, references`,
+          { [`${config}/tsconfig.json`]: { references: [{ path }] } },
+          "@x",
+        ],
+      ]),
+      ...["./base.json", "./base", "./dir"].map((base): Case => [
+        `extends ${base}, a directory with the name of a file`,
+        {
+          "tsconfig.json": { extends: base },
+          "base.json/tsconfig.json": { extends: path },
+          "dir/tsconfig.json/tsconfig.json": { extends: path },
+        },
+        "@x",
+      ]),
+      [
+        "references to a directory with the name of a file",
+        {
+          "tsconfig.json": { references: [{ path: "./app" }, { path: "./b.json" }] },
+          "app/tsconfig.json/tsconfig.json": { extends: path },
+          "b.json/tsconfig.json": { extends: path },
+        },
+        "@x",
+      ],
       [
         "extends of a directory with a dot",
         { "tsconfig.json": { extends: ".x/b.json" }, ".x/b.json": { extends: path } },
@@ -702,9 +781,11 @@ test(
         "@x",
       ],
     ];
-    for (const [what, files, specifier] of cases) {
-      const resolve = resolverFor(createJsonRepo(t, files), "src/a.ts");
-      assert.equal(resolve(specifier).path, null, what);
+    for (const config of CONFIG_NAMES) {
+      for (const [what, files, specifier] of cases) {
+        const resolve = resolverFor(createJsonRepo(t, renameConfig(files, config)), "src/a.ts");
+        assert.equal(resolve(specifier).path, null, `${config}, ${what}`);
+      }
     }
     // The resolver looks in `paths` for absolute paths too. These are in the repository, so they get there.
     const repo = createJsonRepo(t, {});
@@ -887,14 +968,16 @@ test(
       "pkg/nul",
       "pkg/b.json.",
     ]) {
-      const repo = createJsonRepo(t, {
-        "tsconfig.json": { extends: base },
-        "b.json": {},
-        "node_modules/pkg/b.json": {},
-      });
-      const resolver = createImportResolver(openRepoRoot(repo));
-      assert.deepEqual(resolver.resolve("src/a.ts", "./b", "static"), file("src/b.ts"), base);
-      assert.deepEqual(resolver.brokenConfigs(), ["tsconfig.json"], base);
+      for (const name of CONFIG_NAMES) {
+        const repo = createJsonRepo(t, {
+          [name]: { extends: base },
+          "b.json": {},
+          "node_modules/pkg/b.json": {},
+        });
+        const resolver = createImportResolver(openRepoRoot(repo));
+        assert.deepEqual(resolver.resolve("src/a.ts", "./b", "static"), file("src/b.ts"), base);
+        assert.deepEqual(resolver.brokenConfigs(), [name], base);
+      }
     }
     // These only look like it.
     for (const base of [
@@ -954,14 +1037,24 @@ test("a hostile tsconfig.json or package.json neither ends the scan nor holds it
     "src/deep/a.ts": "",
     "src/loop/tsconfig.json": { extends: "./tsconfig.json", references: [{ path: "." }] },
     "src/loop/a.ts": "",
+    "src/js/jsconfig.json": "/*".repeat(500_000),
+    "src/js/a.ts": "",
+    "src/js/deep/jsconfig.json": `{ "x": ${deep} }`,
+    "src/js/deep/a.ts": "",
+    "src/js/loop/jsconfig.json": { extends: "./jsconfig.json", references: [{ path: "." }] },
+    "src/js/loop/a.ts": "",
+    "src/js/large/jsconfig.json": `{}${" ".repeat(MAX_CONFIG_BYTES)}`,
+    "src/js/large/a.ts": "",
     "src/long/package.json": { imports: { "#*": "*".repeat(1_000_000) } },
     "src/long/a.ts": "",
   };
   const resolver = createImportResolver(openRepoRoot(createJsonRepo(t, files)));
-  for (const importer of ["src/a.ts", "src/deep/a.ts", "src/loop/a.ts"]) {
+  const directories = ["", "deep/", "loop/", "js/", "js/deep/", "js/loop/", "js/large/"];
+  for (const importer of directories.map((directory) => `src/${directory}a.ts`)) {
     assert.deepEqual(resolver.resolve(importer, "#x", "static"), UNRESOLVED);
     assert.deepEqual(resolver.resolve(importer, "@x", "static"), EXTERNAL);
   }
+  assert.ok(resolver.brokenConfigs().includes("src/js/large/jsconfig.json"));
   const long = `#${"x".repeat(100_000)}`;
   assert.deepEqual(resolver.resolve("src/long/a.ts", long, "static"), UNRESOLVED);
 });
@@ -969,6 +1062,8 @@ test("a hostile tsconfig.json or package.json neither ends the scan nor holds it
 test("a tsconfig.json that comes back to itself through a link is broken", (t) => {
   const cases: [name: string, link: string, files: Record<string, Json | string>][] = [
     ["extends", "loop", { "tsconfig.json": { extends: "./loop/tsconfig.json" } }],
+    ["extends", "loop", { "jsconfig.json": { extends: "./loop/jsconfig.json" } }],
+    ["references", "loop", { "jsconfig.json": { references: [{ path: "./loop/jsconfig.json" }] } }],
     ["references", "loop", { "tsconfig.json": { references: [{ path: "./loop" }] } }],
     [
       "main of a package",
@@ -984,7 +1079,11 @@ test("a tsconfig.json that comes back to itself through a link is broken", (t) =
     assert.ok(createLinks(repo, { [link]: link === "loop" ? "." : "node_modules/cfg" }));
     const resolver = createImportResolver(openRepoRoot(repo));
     assert.deepEqual(resolver.resolve("src/a.ts", "./b", "static"), file("src/b.ts"), name);
-    assert.deepEqual(resolver.brokenConfigs(), ["tsconfig.json"], name);
+    assert.deepEqual(
+      resolver.brokenConfigs(),
+      CONFIG_NAMES.filter((config) => config in files),
+      name,
+    );
   }
 });
 
@@ -1090,6 +1189,25 @@ test("a new file that is not indexed counts too", (t) => {
   writeRepoFile(repo, "logo.svg", "<svg />");
   assert.equal(scan().parsed, 0);
   assert.equal(targetOf(db, "a.ts"), "logo.svg");
+});
+
+test("a change in jsconfig.json is applied without parsing", (t) => {
+  const files = { "a.js": 'import "@x";\n', "one.js": "", "two.js": "" };
+  const repo = createRepo(t, { ...files, "jsconfig.json": aliasConfig("./one.js") });
+  const { db, scan } = indexRepo(t, repo);
+  assert.equal(targetOf(db, "a.js"), "one.js");
+  writeRepoFile(repo, "jsconfig.json", aliasConfig("./two.js"));
+  assert.equal(scan().parsed, 0);
+  assert.equal(targetOf(db, "a.js"), "two.js");
+  writeRepoFile(repo, "tsconfig.json", aliasConfig("./one.js"));
+  assert.equal(scan().parsed, 0);
+  assert.equal(targetOf(db, "a.js"), "one.js", "it takes over");
+  rmSync(join(repo, "tsconfig.json"));
+  writeRepoFile(repo, "jsconfig.json", "{");
+  assert.deepEqual(scan().warnings, [
+    { path: "jsconfig.json", message: "Could not be loaded; its path aliases are not applied" },
+  ]);
+  assert.equal(targetOf(db, "a.js"), "external");
 });
 
 test("a change in tsconfig.json, or in a file it extends, is applied without parsing", (t) => {

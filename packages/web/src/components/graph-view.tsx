@@ -4,14 +4,19 @@ import { createMemo, createSignal, For, isPending, latest, onSettled, Show } fro
 import { api } from "../api.ts";
 import {
   createDrawing,
-  filterGraph,
-  filterToShow,
+  fitGraph,
+  followFile,
+  hasFile,
   indexCycles,
   listDirectories,
+  partToShow,
+  selectPart,
   shortenPaths,
+  sizeOf,
   toImpactClasses,
+  type Part,
 } from "../lib/graph.ts";
-import { DRAW_LIMIT, planLayout, type LayoutChoice } from "../lib/layout.ts";
+import { count, DRAW_LIMIT, planLayout, type LayoutChoice } from "../lib/layout.ts";
 import { toErrorText } from "../lib/errors.ts";
 import { load } from "../load.ts";
 import { GraphCanvas, NO_MARKS, type Marks } from "./graph-canvas.tsx";
@@ -65,6 +70,12 @@ function isEqualJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+interface ViewState {
+  part: Part;
+  /** The file that was selected when the part was chosen. */
+  path: string | undefined;
+}
+
 function Explorer(props: {
   data: GraphData;
   revision: number;
@@ -80,17 +91,21 @@ function Explorer(props: {
   const node = createMemo(() =>
     props.data.graph.nodes.find((candidate) => candidate.path === props.selected),
   );
-  // Follows the selected file and can be typed over.
-  const [filter, setFilter] = createSignal<string>((current: string | undefined = "") => {
-    const file = node();
-    return file ? filterToShow(props.data.graph, file.path, current, DRAW_LIMIT) : current;
-  });
+  // Follows the file that is opened, and can be changed: by typing a filter, and in the inspector.
+  const [view, setView] = createSignal<ViewState>(
+    ({ part: current, path: last }: ViewState = { part: { filter: "" }, path: undefined }) => {
+      const path = node()?.path;
+      return { part: followFile(props.data.graph, path, last, current, DRAW_LIMIT), path };
+    },
+  );
+  const part = createMemo(() => view().part);
 
-  const filtered = createMemo(() => filterGraph(props.data.graph, filter()));
-  const drawing = createMemo(() => createDrawing(filtered(), props.data.cycles));
-  const plan = createMemo(() => planLayout(filtered().nodes.length, choice()));
+  const shown = createMemo(() => selectPart(props.data.graph, part()));
+  const drawn = createMemo(() => fitGraph(shown(), DRAW_LIMIT, part().around?.path));
+  const drawing = createMemo(() => createDrawing(drawn().graph, props.data.cycles));
+  const plan = createMemo(() => planLayout(sizeOf(drawn().graph), drawn().leftOut, choice()));
   const cycles = createMemo(() => {
-    const visible = new Set(filtered().nodes.map(({ path }) => path));
+    const visible = new Set(shown().nodes.map(({ path }) => path));
     return props.data.cycles.filter(({ files }) => files.some((path) => visible.has(path)));
   });
   const cycleOf = createMemo(() => indexCycles(props.data.cycles));
@@ -113,12 +128,15 @@ function Explorer(props: {
   const marks = createMemo((): Marks => {
     const selected = node()?.path;
     const cycle = focused();
+    // What is around a file was asked for, so all of it stays readable.
+    const isRestFaded = part().around === undefined;
     if (selected !== undefined) {
-      return { selected, classes: toImpactClasses(impact().files), center: [selected] };
+      const classes = toImpactClasses(impact().files);
+      return { selected, classes, isRestFaded, center: [selected] };
     }
     if (!cycle) return NO_MARKS;
     const classes = new Map(cycle.files.map((path) => [path, "focus"]));
-    return { selected: undefined, classes, center: cycle.files };
+    return { selected: undefined, classes, isRestFaded, center: cycle.files };
   });
 
   const select = (path: string | undefined): void => {
@@ -129,13 +147,23 @@ function Explorer(props: {
     setFocused(cycle);
     props.onSelect(undefined);
   };
-  const applyFilter = (text: string): void => {
-    setFilter(text);
+  const show = (next: Part): void => {
+    setView((current) => ({ ...current, part: next }));
     // The inspector is about a file of the graph.
     const { selected } = props;
     if (selected === undefined) return;
-    const { nodes } = filterGraph(props.data.graph, text);
-    if (!nodes.some(({ path }) => path === selected)) props.onSelect(undefined);
+    if (!hasFile(selectPart(props.data.graph, next), selected)) props.onSelect(undefined);
+  };
+  /** The filter goes, since what is around a file is mostly in other directories. */
+  const showAround = (path: string, hops: number | undefined): void =>
+    show(
+      hops === undefined
+        ? partToShow(props.data.graph, path, { filter: "" }, DRAW_LIMIT)
+        : { filter: "", around: { path, hops } },
+    );
+  const hopsAround = (path: string): number | undefined => {
+    const { around } = part();
+    return around?.path === path ? around.hops : undefined;
   };
 
   const cycleSize = (path: string): number =>
@@ -146,10 +174,29 @@ function Explorer(props: {
     <div class="flex h-full min-h-0 flex-col">
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-surface px-4 py-2">
         <FilterInput
-          value={filter()}
+          value={part().filter}
           directories={listDirectories(props.data.graph).slice(0, MAX_ROWS)}
-          onChange={applyFilter}
+          onChange={(filter) => show({ ...part(), filter })}
         />
+        <Show when={part().around}>
+          {(around) => (
+            <p class="flex flex-wrap items-center gap-2">
+              <span>
+                Within {count(around().hops, "import")} of{" "}
+                <span class="font-mono text-[13px] break-all">
+                  <PathText path={around().path} />
+                </span>
+              </span>
+              <button
+                type="button"
+                class="button"
+                onClick={() => showAround(node()?.path ?? around().path, undefined)}
+              >
+                Show all files
+              </button>
+            </p>
+          )}
+        </Show>
         <label class="flex items-center gap-1.5">
           <input
             type="checkbox"
@@ -189,7 +236,7 @@ function Explorer(props: {
           class="order-2 flex flex-col gap-4 border-line p-3 lg:order-none lg:min-h-0 lg:overflow-y-auto lg:border-r"
         >
           <CycleList cycles={cycles()} focused={focused()} onFocus={focus} />
-          <FileList graph={filtered()} selected={props.selected} onSelect={select} />
+          <FileList graph={shown()} selected={props.selected} onSelect={select} />
         </nav>
         <div class="relative min-h-0 bg-surface">
           <GraphCanvas drawing={drawing()} plan={plan()} marks={marks()} onSelect={select} />
@@ -221,6 +268,9 @@ function Explorer(props: {
                 impact={impact()}
                 depth={depth()}
                 onDepth={setDepth}
+                hops={hopsAround(file().path)}
+                isAroundOther={(part().around?.path ?? file().path) !== file().path}
+                onHops={(hops) => showAround(file().path, hops)}
                 onOpen={select}
                 onClose={() => select(undefined)}
               />
@@ -334,6 +384,7 @@ function FileList(props: {
   onSelect: (path: string) => void;
 }) {
   const hidden = () => props.graph.nodes.length - MAX_ROWS;
+  const others = () => props.graph.nodes.filter(({ language }) => language === null).length;
   // Before the answers about the file are here, so that a click is seen to have an effect.
   const isCurrent = (path: string): boolean => latest(() => props.selected) === path;
   return (
@@ -341,6 +392,9 @@ function FileList(props: {
       <h2 class="heading">Files ({props.graph.nodes.length})</h2>
       <Show when={props.graph.nodes.length === 0}>
         <p class="text-muted">No path contains this text</p>
+      </Show>
+      <Show when={others() > 0}>
+        <p class="text-muted">{others()} of them not indexed</p>
       </Show>
       <ul class="mt-1 flex flex-col">
         <For each={props.graph.nodes.slice(0, MAX_ROWS)} keyed={({ path }) => path}>

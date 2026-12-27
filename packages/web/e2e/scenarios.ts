@@ -6,11 +6,16 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { ImpactedFileSchema, IndexStatusSchema } from "@repo-intel/core/contracts";
+import {
+  DependencyGraphSchema,
+  ImpactedFileSchema,
+  IndexStatusSchema,
+} from "@repo-intel/core/contracts";
 import type { BrowserType, Page } from "playwright";
 
 import { buildIndex, createRepo, writeRepoFile } from "../../core/test/helpers.ts";
 import { get } from "../../server/test/helpers.ts";
+import { selectAround } from "../src/lib/graph.ts";
 import { FRONTS, openPage, until, waitForDrawing, type Front } from "./page.ts";
 
 const showView = (page: Page, name: string) =>
@@ -205,6 +210,67 @@ function defineScenariosFor(type: BrowserType, front: Front): void {
 
     await panel.getByRole("button", { name: "Close" }).click();
     await panel.waitFor({ state: "detached" });
+    await assertClean();
+  });
+
+  test(`${name}: the graph can show only what is around a file`, LIMIT, async (t) => {
+    const { page, server, assertClean } = await openPage(t, type, front);
+    const graph = await get(server, DependencyGraphSchema, "/api/graph");
+    const around = (path: string, hops: number) =>
+      selectAround(graph, { path, hops }).nodes.map((node) => node.path);
+    const all = await waitForDrawing(page);
+    const path = "src/utils/math.ts";
+    const panel = inspector(page);
+    const choose = (label: string) => panel.getByLabel("The graph shows").selectOption({ label });
+    const expectAround = async (file: string, hops: number, imports: string) => {
+      const expected = around(file, hops);
+      assert.deepEqual(await waitForFiles(page, expected.length), expected);
+      await page.getByText(`Within ${imports} of ${file}`).waitFor();
+    };
+
+    await filterOf(page).fill(path);
+    await waitForFiles(page, 1);
+    await fileList(page).getByRole("button", { name: path }).click();
+    await panel.getByRole("heading", { name: path }).waitFor();
+    await choose("within 1 import of it");
+    await expectAround(path, 1, "1 import");
+    assert.equal(await filterOf(page).inputValue(), "", "what is around is in other directories");
+    assert.ok(around(path, 1).length < around(path, 2).length);
+    assert.ok(around(path, 2).length < graph.nodes.length);
+    await choose("within 2 imports of it");
+    await expectAround(path, 2, "2 imports");
+    await until(
+      "the graph gets smaller",
+      () => waitForDrawing(page),
+      ({ pixels }) => pixels < all.pixels,
+    );
+
+    // Another file in it changes nothing. One that is not in it is shown with what is around that.
+    const near = "src/utils/index.ts";
+    await fileList(page).getByRole("button", { name: near }).click();
+    await panel.getByRole("heading", { name: near }).waitFor();
+    await expectAround(path, 2, "2 imports");
+    const chosen = panel.getByLabel("The graph shows").locator("option:checked");
+    assert.equal(await chosen.innerText(), "what is around another file");
+    await page.getByLabel("Type-only imports").uncheck();
+    await expectAround(path, 2, "2 imports");
+    await page.getByLabel("Type-only imports").check();
+    const far = graph.nodes
+      .map((node) => node.path)
+      .find((file) => !around(path, 2).includes(file));
+    assert.ok(far);
+    await showView(page, "Citation");
+    await page.getByLabel("A citation from a review or a language model").fill(`${far}:1`);
+    await page.getByRole("button", { name: "Check" }).click();
+    await page.getByRole("button", { name: `${far}:1` }).click();
+    await panel.getByRole("heading", { name: far }).waitFor();
+    await expectAround(far, 2, "2 imports");
+
+    await panel.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Show all files" }).click();
+    await waitForFiles(page, graph.nodes.length);
+    await page.getByRole("button", { name: "Show all files" }).waitFor({ state: "detached" });
+    await waitForDrawing(page);
     await assertClean();
   });
 

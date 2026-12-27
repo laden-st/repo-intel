@@ -29,6 +29,7 @@ import {
   searchCode,
   type ScanResult,
 } from "../src/index.ts";
+import { MAX_CONFIG_BYTES } from "../src/fs/policy.ts";
 import {
   ageFiles,
   copyFixture,
@@ -362,12 +363,13 @@ test("the tree state follows the content of resolver configurations, not their t
     return state;
   };
   writeRepoFile(repo, "tsconfig.base.json", '{ "a": 1 }');
+  writeRepoFile(repo, "src/jsconfig.json", '{ "a": 1 }');
   writeRepoFile(repo, "data.json", "{}");
   const before = treeState();
   assert.equal(treeState(), before);
 
   // Same content, new timestamps: this must not cost a new resolution of every import.
-  ageFiles(repo, ["tsconfig.json", "tsconfig.base.json", "package.json"]);
+  ageFiles(repo, ["tsconfig.json", "tsconfig.base.json", "src/jsconfig.json", "package.json"]);
   assert.equal(treeState(), before);
   // Same length, other content: timestamps can be equal if both edits fall into one clock tick.
   writeRepoFile(repo, "tsconfig.base.json", '{ "a": 2 }');
@@ -375,6 +377,23 @@ test("the tree state follows the content of resolver configurations, not their t
   assert.notEqual(edited, before);
   ageFiles(repo, ["data.json"]);
   assert.notEqual(treeState(), edited, "other JSON files count with their stat data");
+
+  // The size of what is hashed has a limit, for each name.
+  for (const name of ["tsconfig.json", "jsconfig.json", "lib/JSConfig.build.json"]) {
+    for (const [size, isHashed] of [
+      [MAX_CONFIG_BYTES, true],
+      [MAX_CONFIG_BYTES + 1, false],
+    ] as const) {
+      writeRepoFile(repo, name, "1".repeat(size));
+      const written = treeState();
+      ageFiles(repo, [name]);
+      assert.equal(treeState() === written, isHashed, `${name}, ${size}`);
+      const aged = treeState();
+      writeRepoFile(repo, name, "2".repeat(size));
+      ageFiles(repo, [name]);
+      if (isHashed) assert.notEqual(treeState(), aged, name);
+    }
+  }
 });
 
 test("follows .gitignore files at every level", (t) => {

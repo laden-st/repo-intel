@@ -1,5 +1,6 @@
 import { parseSync, rawTransferSupported, type ParseResult, type ParserOptions } from "oxc-parser";
 
+import { findCommonJsExports } from "./commonjs.ts";
 import { createLineIndex } from "./lines.ts";
 import { extractExports, extractImports, type ParsedExport, type ParsedImport } from "./modules.ts";
 import { extractSymbols, type ParsedSymbol } from "./symbols.ts";
@@ -26,10 +27,11 @@ export function parseFile(path: string, source: string): ParsedFile {
 function extract(path: string, source: string): ParsedFile {
   const { program, comments, errors } = parse(path, source);
   const lines = createLineIndex(source);
-  const exports = extractExports(program, lines);
+  const commonJs = findCommonJsExports(program);
+  const exports = extractExports(program, lines, commonJs);
   const [error] = errors;
   return {
-    symbols: extractSymbols(program, source, comments, lines, exports),
+    symbols: extractSymbols(program, source, comments, lines, exports, commonJs),
     imports: extractImports(program, source, lines),
     exports,
     ...(error && { parseError: error.message }),

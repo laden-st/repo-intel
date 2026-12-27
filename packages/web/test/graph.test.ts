@@ -8,9 +8,14 @@ import * as elk from "elkjs/lib/elk.bundled.js";
 import {
   createDrawing,
   filterGraph,
-  filterToShow,
+  fitGraph,
+  followFile,
   listDirectories,
+  partToShow,
+  selectAround,
+  selectPart,
   shortenPaths,
+  sizeOf,
   splitPath,
   toElements,
   toImpactClasses,
@@ -25,6 +30,7 @@ import {
   toElkGraph,
   toPositions,
 } from "../src/lib/layout.ts";
+import type { Size } from "../src/lib/graph.ts";
 
 const file = (path: string, language: "typescript" | null = "typescript") => ({ path, language });
 const edge = (from: string, to: string, isTypeOnly = false) => ({
@@ -62,6 +68,74 @@ test("a filter keeps the files that match and only the imports between them", ()
   assert.deepEqual(edges, []);
   assert.equal(filterGraph(GRAPH, "src/").edges.length, 4);
   assert.deepEqual(filterGraph(GRAPH, "nothing"), { nodes: [], edges: [] });
+});
+
+/** `"a>b"` for an import. Files ending in `.json` are not indexed. */
+function graphOf(...imports: string[]): DependencyGraph {
+  const edges = imports.map((text) => edge(...(text.split(">") as [string, string])));
+  const paths = new Set(edges.flatMap(({ from, to }) => [from, to]));
+  const nodes = [...paths].map((path) => file(path, path.endsWith(".json") ? null : "typescript"));
+  return { nodes, edges };
+}
+const pathsOf = ({ nodes }: DependencyGraph) => nodes.map(({ path }) => path).toSorted();
+
+test("what is around a file is found in both directions, without turning around", () => {
+  const graph = graphOf(
+    "app>page",
+    "page>x",
+    "x>util",
+    "util>deep",
+    "deep>deeper",
+    "x>data.json",
+    // They share something with `x`, and nothing more.
+    "other>util",
+    "page>sibling",
+    "app>util",
+  );
+  const around = (path: string, hops: number) => pathsOf(selectAround(graph, { path, hops }));
+  assert.deepEqual(around("x", 1), ["data.json", "page", "util", "x"]);
+  assert.deepEqual(around("x", 2), ["app", "data.json", "deep", "page", "util", "x"]);
+  assert.deepEqual(around("x", 9), ["app", "data.json", "deep", "deeper", "page", "util", "x"]);
+  assert.deepEqual(around("data.json", 1), ["data.json", "x"]);
+  // All imports between them are there, not only those that led to them.
+  const { edges } = selectAround(graph, { path: "x", hops: 2 });
+  assert.ok(edges.some(({ from, to }) => from === "app" && to === "util"));
+  assert.equal(edges.length, 6);
+
+  const loop = graphOf("a>b", "b>c", "c>a", "c>c", "d>a");
+  assert.deepEqual(pathsOf(selectAround(loop, { path: "a", hops: 1 })), ["a", "b", "c", "d"]);
+  assert.deepEqual(pathsOf(selectAround(loop, { path: "d", hops: 9 })), ["a", "b", "c", "d"]);
+
+  // The filter applies to what is around.
+  const part = { filter: "DATA", around: { path: "x", hops: 1 } };
+  assert.deepEqual(pathsOf(selectPart(graph, part)), ["data.json"]);
+  assert.equal(selectPart(graph, { filter: "" }), graph);
+});
+
+test("files that are not indexed make room for the others, but only if there is too much", () => {
+  const graph = graphOf("a>b", "a>c.json", "b>c.json", "b>d.json");
+  assert.deepEqual(sizeOf(graph), { files: 4, imports: 4 });
+  assert.equal(fitGraph(graph, { files: 4, imports: 4 }).graph, graph);
+  for (const limit of [
+    { files: 3, imports: 4 },
+    { files: 4, imports: 3 },
+    { files: 1, imports: 0 },
+  ]) {
+    const { graph: rest, leftOut } = fitGraph(graph, limit);
+    assert.deepEqual(
+      [pathsOf(rest), sizeOf(rest), leftOut],
+      [["a", "b"], { files: 2, imports: 1 }, 2],
+    );
+  }
+});
+
+test("the file that the graph is around is never left out", () => {
+  const graph = graphOf("a>c.json", "b>c.json", "a>b", "b>d.json");
+  const part = { filter: "", around: { path: "c.json", hops: 1 } };
+  const limit = { files: 3, imports: 3 };
+  const { graph: drawn, leftOut } = fitGraph(graph, limit, "c.json");
+  assert.deepEqual([pathsOf(drawn), leftOut], [["a", "b", "c.json"], 1]);
+  assert.equal(partToShow(graph, "c.json", part, limit), part);
 });
 
 test("labels are as short as they can be without being the same", () => {
@@ -116,25 +190,81 @@ test("impact has a class for each distance up to the last one", () => {
 });
 
 test("a file can be shown whatever the filter is", () => {
-  assert.equal(filterToShow(GRAPH, "src/a.ts", "src/", 10), "src/", "it is there already");
-  assert.equal(filterToShow(GRAPH, "data.json", "src/", 10), "", "everything fits");
-  assert.equal(filterToShow(GRAPH, "src/ui/index.ts", "a.ts", 3), "src/ui/", "too many for all");
-  assert.equal(filterToShow(GRAPH, "data.json", "src/", 3), "data.json");
+  const filterToShow = (path: string, filter: string, files: number, imports = 10) => {
+    const part = partToShow(GRAPH, path, { filter }, { files, imports });
+    assert.equal(part.around, undefined);
+    return part.filter;
+  };
+  assert.equal(filterToShow("src/a.ts", "src/", 10), "src/", "it is there already");
+  assert.equal(filterToShow("data.json", "src/", 10), "", "everything fits");
+  assert.equal(filterToShow("src/ui/index.ts", "a.ts", 3), "src/ui/", "too many for all");
+  assert.equal(filterToShow("src/ui/index.ts", "a.ts", 10, 3), "src/ui/", "too many imports");
+  assert.equal(filterToShow("data.json", "src/", 3), "data.json");
+  assert.equal(filterToShow("data.json", "", 4), "data.json", "it would be left out");
+  assert.equal(filterToShow("src/a.ts", "", 4), "", "without data.json there is room");
+  assert.equal(filterToShow("src/a.ts", "x", 2), "src/a.ts", "too many in the directory");
   assert.deepEqual(listDirectories(GRAPH), ["src/", "src/ui/"]);
   assert.deepEqual(splitPath("src/ui/index.ts"), { directory: "src/ui/", name: "index.ts" });
   assert.deepEqual(splitPath("index.ts"), { directory: "", name: "index.ts" });
 });
 
-test("the layout depends on the number of files, and says so", () => {
-  assert.deepEqual(planLayout(TIDY_LIMIT, "layered"), { kind: "layered", isQuick: false });
-  const quick = planLayout(TIDY_LIMIT + 1, "layered");
-  assert.ok(quick.kind === "layered" && quick.isQuick && quick.notice);
-  assert.match(planLayout(DRAW_LIMIT + 1, "layered").notice ?? "", /^2001 files are too many/);
-  assert.equal(planLayout(DRAW_LIMIT + 1, "force").kind, "none");
+test("what is around a file stays, and goes on to a file that is not in it", () => {
+  const limit = { files: 10, imports: 10 };
+  const part = { filter: "", around: { path: "src/a.ts", hops: 1 } };
+  assert.equal(partToShow(GRAPH, "src/b.ts", part, limit), part);
+  assert.equal(partToShow(GRAPH, undefined, part, limit), part);
+  assert.deepEqual(partToShow(GRAPH, "data.json", { ...part, filter: "src" }, limit), {
+    filter: "",
+    around: { path: "data.json", hops: 1 },
+  });
+  // After a reindex it can be gone.
+  const gone = { filter: "src", around: { path: "src/gone.ts", hops: 1 } };
+  assert.deepEqual(partToShow(GRAPH, undefined, gone, limit), { filter: "src" });
+  assert.deepEqual(partToShow(GRAPH, "src/a.ts", gone, limit), { filter: "src" });
 
-  assert.deepEqual(planLayout(FORCE_LIMIT, "force"), { kind: "force" });
-  const tooSlow = planLayout(FORCE_LIMIT + 1, "force");
+  // Only opening a file moves it, not an import that is gone.
+  const follow = (path: string | undefined, last: string | undefined, current = part) =>
+    followFile(GRAPH, path, last, current, limit);
+  assert.equal(follow("data.json", "data.json"), part);
+  assert.equal(follow("data.json", "src/a.ts").around?.path, "data.json");
+  assert.equal(follow(undefined, "src/a.ts"), part);
+  assert.deepEqual(follow("data.json", "data.json", gone), { filter: "" }, "there is no other way");
+});
+
+const more = (size: Size, files: number, imports: number): Size => ({
+  files: size.files + files,
+  imports: size.imports + imports,
+});
+
+test("the layout depends on the number of files and of imports, and says so", () => {
+  assert.deepEqual(planLayout(TIDY_LIMIT, 0, "layered"), { kind: "layered", isQuick: false });
+  for (const size of [more(TIDY_LIMIT, 1, 0), more(TIDY_LIMIT, 0, 1), DRAW_LIMIT]) {
+    const quick = planLayout(size, 0, "layered");
+    assert.ok(quick.kind === "layered" && quick.isQuick, JSON.stringify(size));
+    assert.match(quick.notice ?? "", /imports: arranged quickly/);
+  }
+  for (const size of [more(DRAW_LIMIT, 1, 0), more(DRAW_LIMIT, 0, 1)]) {
+    for (const choice of ["layered", "force"] as const) {
+      assert.equal(planLayout(size, 0, choice).kind, "none", JSON.stringify(size));
+    }
+  }
+  const none = planLayout({ files: 2001, imports: 1 }, 7, "layered").notice ?? "";
+  assert.match(
+    none,
+    /^2001 files with 1 import, not counting 7 that are not indexed, are too many/,
+  );
+
+  assert.deepEqual(planLayout({ files: FORCE_LIMIT, imports: DRAW_LIMIT.imports }, 0, "force"), {
+    kind: "force",
+  });
+  const tooSlow = planLayout({ files: FORCE_LIMIT + 1, imports: 0 }, 0, "force");
   assert.ok(tooSlow.kind === "layered" && /only for up to 300/.test(tooSlow.notice ?? ""));
+
+  // Files that were left out are always mentioned.
+  for (const choice of ["layered", "force"] as const) {
+    assert.match(planLayout(TIDY_LIMIT, 1, choice).notice ?? "", /^1 file that is not indexed/);
+    assert.match(planLayout(DRAW_LIMIT, 2, choice).notice ?? "", /^2 files that are not indexed/);
+  }
   assert.deepEqual([0, 26, 100, 300, 900].map(countForceSteps), [50, 50, 18, 2, 1]);
 });
 

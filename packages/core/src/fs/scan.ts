@@ -282,7 +282,7 @@ function isProvablyUnchanged(previous: KnownFile, stats: Stats): boolean {
 }
 
 /**
- * Every path counts. So does the content of `tsconfig*.json`, `package.json` and the
+ * Every path counts. So does the content of `tsconfig*.json`, `jsconfig*.json`, `package.json` and the
  * `pnpm-workspace.yaml` at the root: two edits of the same length can share all timestamps. Other JSON
  * files, which a `tsconfig.json` may extend, count with their stat data, since a repository can hold
  * thousands of them.

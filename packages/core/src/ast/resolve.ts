@@ -99,6 +99,8 @@ const MAX_TARGETS = 100;
 const MAX_KEYS = 10_000;
 /** Paths that one `tsconfig.json` can lead to. A project in `references` stands for four. */
 const MAX_CONFIG_PATHS = 10_000;
+/** In a directory that has both, editors and TypeScript use the first one. */
+const CONFIG_NAMES = ["tsconfig.json", "jsconfig.json"];
 
 /** Strings are matched to skip them. What is not closed goes on to the end, so nothing is read twice. */
 const JSON_COMMENT = /("(?:[^"\\]+|\\[^])*"?)|\/\/[^\n]*|\/\*[^]*?(?:\*\/|$)/g;
@@ -108,6 +110,8 @@ const JSON_TOKEN = /("(?:[^"\\]+|\\[^])*")(\s*:)?|[{}[\]]/g;
 export type ResolvedImport =
   | { resolution: "resolved"; path: string }
   | { resolution: Exclude<ImportResolution, "resolved">; path: null };
+
+type ConfigState = "usable" | "missing" | "broken";
 
 /** Where the resolver may look. */
 interface Scope {
@@ -130,8 +134,8 @@ export interface ImportResolver {
   /** `importer` is the repository path of the file with the import. */
   resolve(importer: string, specifier: string, kind: ImportKind): ResolvedImport;
   /**
-   * Every `tsconfig.json` met so far that could not be loaded; its aliases are not applied. Also the
-   * file that declares the packages of a workspace, if it could not be understood.
+   * Every `tsconfig.json` or `jsconfig.json` met so far that could not be loaded; its aliases are not
+   * applied. Also the file that declares the packages of a workspace, if it could not be understood.
    */
   brokenConfigs(): string[];
 }
@@ -187,33 +191,41 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
   }
 
   /**
-   * The closest `tsconfig.json` of the directory, up to the root. The resolver can discover it by
-   * itself, but it would go on above the root. A broken one still ends the search: the aliases of a
-   * directory above belong to another project.
+   * The closest `tsconfig.json` or `jsconfig.json` of the directory, up to the root. The resolver can
+   * discover it by itself, but it would go on above the root. A broken one still ends the search: the
+   * aliases of a directory above belong to another project. Whatever is said here of a `tsconfig.json`
+   * holds for both.
    */
   function configFor(directory: string): string | undefined {
     if (configs.has(directory)) return configs.get(directory);
-    const own = posix.join(directory, "tsconfig.json");
-    const state = inspectConfig(own);
     let config: string | undefined;
-    if (state === "usable") config = own;
-    else if (state === "missing" && directory !== ".") config = configFor(posix.dirname(directory));
-    else if (state === "broken") brokenConfigs.add(own);
+    let state: ConfigState = "missing";
+    for (const name of CONFIG_NAMES) {
+      const own = posix.join(directory, name);
+      state = inspectConfig(own);
+      if (state === "usable") config = own;
+      else if (state === "broken") brokenConfigs.add(own);
+      if (state !== "missing") break;
+    }
+    if (state === "missing" && directory !== ".") config = configFor(posix.dirname(directory));
     configs.set(directory, config);
     return config;
   }
 
-  function inspectConfig(config: string): "usable" | "missing" | "broken" {
+  function inspectConfig(config: string): ConfigState {
     const file = join(root.path, config);
     try {
-      resolveInRepo(root, file, links);
+      resolveInRepo(root, config, links);
     } catch (error) {
       if (!(error instanceof PathError)) throw error;
       // It can also be a link that leads outside.
       return error.code === "NOT_FOUND" ? "missing" : "broken";
     }
+    // The resolver would go on to the `tsconfig.json` in it. For TypeScript there is no such file.
+    const found = follow(file);
+    if (typeof found !== "string" && found.isDirectory) return "missing";
     if (!isConfined(file)) return "broken";
-    const request = "./tsconfig.json";
+    const request = `./${posix.basename(config)}`;
     try {
       const options = findOptions(config, file);
       // It is not used then, for this import and maybe for others.
@@ -236,10 +248,14 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     for (const file of files) {
       if (files.size > MAX_CONFIG_PATHS) return false;
       const content = readJson(file);
-      if (content === undefined) continue;
       if (content === null) return false;
-      // Paths may be taken from the link or from its target.
       const found = follow(file);
+      if (content === undefined) {
+        // Also for a directory with the name of a file, `base.json/tsconfig.json`.
+        if (typeof found !== "string" && found.isDirectory) files.add(join(file, "tsconfig.json"));
+        continue;
+      }
+      // Paths may be taken from the link or from its target.
       if (typeof found !== "string") files.add(found.absolutePath);
       const paths = [content["references"] ?? []]
         .flat()
@@ -515,11 +531,16 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
   /** The repository path of a file, or undefined if it may not be reported. */
   function confine(absolutePath: string): string | undefined {
     if (confined.has(absolutePath)) return confined.get(absolutePath);
+    const inside = relativeInside(root.path, absolutePath);
     let path: string | undefined;
-    try {
-      ({ path } = resolveInRepo(root, absolutePath, links));
-    } catch (error) {
-      if (!(error instanceof PathError)) throw error;
+    // Only on Windows a backslash is a separator. Elsewhere it belongs to the name, but `resolveInRepo()`
+    // would take `a\b.ts` for `a/b.ts`, which is another file. A stored path cannot have one.
+    if (inside !== undefined && !inside.includes("\\")) {
+      try {
+        ({ path } = resolveInRepo(root, inside, links));
+      } catch (error) {
+        if (!(error instanceof PathError)) throw error;
+      }
     }
     confined.set(absolutePath, path);
     return path;

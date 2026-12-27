@@ -3,7 +3,8 @@
 Where the work stands, so that any session can go on from here. Decisions belong in
 [DECISIONS.md](DECISIONS.md); this file is only about what is done, what is next and what is not known.
 
-**Now:** M3 is done and committed on top of `dc577b3` (2026-12-27). Before it: M0 (`d9ac70c`, `c9ee0a4`), M1 (`ea8b7d8`, `6f8e815`) and M2 (`d56ae8c`, `dc577b3`). **Next step:** M4a, in a new session.
+**Now:** M4a is done and committed on top of `b85bdde` (2026-12-27). Before it: M0 (`d9ac70c`, `c9ee0a4`), M1 (`ea8b7d8`,
+`6f8e815`), M2 (`d56ae8c`, `dc577b3`) and M3 (`b85bdde`). **Next step:** M4b, in a new session.
 
 ## Rules for every milestone
 
@@ -255,6 +256,58 @@ closed pipe, and three sentences in `README.md`.
 has still never run. The package on macOS. A real MCP client, such as Claude Code, with the installed command, also on Windows, where `repo-intel` is a
 `.cmd` file. A download of the model by the installed package: it was tried with the model that is in the cache.
 
+## M4a: done
+
+On top of `b85bdde`. One change of `INDEXER_VERSION`, to `"6"`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
+
+| Check                                  | Windows 10                                                                        | Linux (WSL2, Ubuntu 26.04)                                              |
+| -------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `pnpm typecheck`, `pnpm lint`          | exit 0                                                                            | exit 0                                                                  |
+| Tests: core, cli, mcp, server, web     | 240 + 24 + 25 + 27 + 20 = 336 pass, 24 skipped; one of them only alone, see below | 240 + 30 + 30 + 33 + 20 = 353 pass, 0 fail, 7 skipped, no todo any more |
+| Skipped                                | as in M3: signals, only for Linux, the real model                                 | only for Windows, the real model                                        |
+| `pnpm test:package`: 5 tests           | pass                                                                              | pass                                                                    |
+| Browsers: 8 scenarios, 2 ways to serve | Chromium, Firefox and WebKit: 48 pass                                             | not run: no browsers there                                              |
+| No look outside of the repository      | 0 visits to the pipe, for both names of the configuration                         | `strace`: 12,558 looks at 114 repositories, none outside                |
+
+In the full run on Windows, "a journal that cannot be read ends the scan" failed once: it gives a new process 0.3 s to start, and the suites of two packages ran at the same time.
+Alone, all 15 tests of its file pass. Nothing in `scan/` was changed.
+
+**What is new**
+
+- **`jsconfig.json`** gives path aliases like `tsconfig.json`, by the same code and with the same checks (ADR 11). It counts for the tree state by its content, up to 1 MiB.
+- **CommonJS** (ADR 40): `module.exports`, `exports.x` and what is required and passed on are exports, and functions that are written there are symbols.
+  `resolveExportChain()` goes through them, also from and to ES modules. `export =` and `import x = require()` of TypeScript belong to it.
+- **What is around a file** (ADR 41): the graph can show only what is within 1 to 4 imports of a file.
+- **Limits for drawing** (ADR 33) count imports too: 300 files with 750 imports neatly, 2000 with 4000 quickly. Files that are not indexed are counted on their own, and are the
+  first to be left out.
+- **Names with a backslash** on Linux: an import of `a\b.ts` does not lead to `a/b.ts` any more.
+
+**What was found on the way and is closed**
+
+- **A network path could be opened, since before M4a:** a directory with the name `tsconfig.json`, with another `tsconfig.json` in it whose `extends` leads outside. The resolver went into the directory, and
+  nobody had looked there. The first review found it.
+- **One file could end the whole `index`**, since before M4a: 8000 functions in one line were nested one in the other when it was cut into chunks. The second review found it.
+- Thousands of `export *` in one file made one question to `resolveExportChain()` take seconds, since every import was looked up on its own.
+
+**Changed files:** new are `core/src/ast/commonjs.ts` and `core/test/commonjs.test.ts`. Changed: `core/src/ast/{indexer,modules,parse,resolve,symbols}.ts`, `core/src/{contracts,graph/exports,search/chunk}.ts`,
+`core/src/fs/{policy,scan}.ts` (one line about `jsconfig*.json` in each), in `core/test` `link-cases`, `names`, `parse`, `resolve` and `scan`; `web/src/lib/{graph,layout}.ts`,
+`web/src/components/{graph-canvas,graph-view,inspector}.tsx`, `web/test/graph`, `web/e2e/scenarios`; `README.md`, ADR 10, 11, 12, 14, 33, and 40 and 41, which are new.
+
+**Tried on real code:** 525 installed CommonJS files were loaded and compared with what was found in them: 2046 names, none that is not there at runtime. 3720 other names were not found,
+for example those that compilers write with `Object.defineProperty`, and those in wrappers such as UMD. The second review compared 900 generated ES modules and 1213 ordinary repositories with `b85bdde`: the same rows, chains and aliases.
+
+**Weak spots**
+
+- **Nobody else has seen the fixes after the second review.** The largest is in `commonjs.ts`: it follows objects through variables now, instead of only the name `exports`. The comparison with the
+  525 files was made after it.
+- What CommonJS does in a function, an `if` or with `Object.assign` is not seen (ADR 40). A name that is missing for this reason is `not-found`, which reads as if the file did not have it.
+- If several declarations share a line, a chain can end at the wrong one.
+- The limits for drawing come from graphs made by a program. At the upper limit the layout takes up to 15 s, in its worker, and the page stood still for up to 1.3 s.
+- The graph is a canvas: that nothing is faded around a file was only looked at in a picture, not tested.
+- The checks in front of `oxc-resolver` have to foresee what it opens. In every milestone that touched them, a review found a way around them.
+
+**Not verified:** anything on macOS; the workflow, which has never run; a `jsconfig.json` of a real project; the page with a real repository near the upper limits.
+
 ## What the planning phase found
 
 Tried with throwaway repositories outside of this one, `oxc-resolver` 11.25.1 and a local named pipe. What M0 settled is left
@@ -277,14 +330,14 @@ out; the numbers are those of Checkpoint 0.
 | **M1** Links, port (done)  | No link of a repository leads to the outside, not even a look | 0 visits for every link scenario, or the rest is listed in ADR 11; scans at most 15 % slower                      |
 | **M2** CI, browsers (done) | What was never run is run                                     | Signals pass on Linux; the page works in three browsers; the workflow is ready                                    |
 | **M3** One program (done)  | `repo-intel serve --ui` and `mcp`, installable                | The packed tarball works in an empty directory: index, search, serve, mcp                                         |
-| **M4** Features            | `jsconfig`, CommonJS, k-hop, watch, git diff, configuration   | Each feature has tests and a run on a real repository                                                             |
+| **M4** Features (M4a done) | `jsconfig`, CommonJS, k-hop, watch, git diff, configuration   | Each feature has tests and a run on a real repository                                                             |
 | **M5** Acceptance          | Everything together                                           | All scenarios (CLI, HTTP, MCP, browser) pass on Windows and Linux; what is not verified is listed for the release |
 
 ### M4: features
 
 Two checkpoints, because a commit with six features cannot be reviewed.
 
-- **M4a, the index:** `jsconfig.json`, `module.exports` and `exports.x` in CommonJS, k-hop focus in the graph, limits for
+- **M4a, the index (done):** `jsconfig.json`, `module.exports` and `exports.x` in CommonJS, k-hop focus in the graph, limits for
   drawing that count imports as well and files that are not indexed separately. One change of `INDEXER_VERSION` for all.
 - **M4b, the workflow:** `watch`, impact of a `git diff`, an optional configuration file.
 - **Risks:** `watch` must not react to `.repo-intel` nor run next to a reindex. `git` in a repository that is not
@@ -303,8 +356,8 @@ command on. No agents otherwise.
 
 | Item                 | Plan                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------ |
-| `INDEXER_VERSION`    | `"5"` since M1, `"6"` in M4a                                                               |
-| Schema               | Stays at version 3. Nothing planned needs a column: CommonJS exports fit into `exports`    |
+| `INDEXER_VERSION`    | `"6"` since M4a                                                                            |
+| Schema               | Stays at version 3. Nothing planned needs a column                                         |
 | Port                 | 4783 since M1 (ADR 36)                                                                     |
 | `MAX_FILE_BYTES`     | Stays at 2 MiB. No finding speaks against it, and the 60 s limit for a file is tuned to it |
 | `MAX_RESOURCE_CHARS` | Stays at 1,000,000 on purpose                                                              |
@@ -322,12 +375,11 @@ command on. No agents otherwise.
 
 ## Decisions of the owner
 
-| Needed    | Question                                                                | Recommendation                                     |
-| --------- | ----------------------------------------------------------------------- | -------------------------------------------------- |
-| any time  | May `ast/resolve.ts` be changed for the wrong target on Linux (see M2)? | Yes, together with M4a, which touches it anyway    |
-| any time  | Will there be a GitHub remote?                                          | Without one, the workflow and macOS stay untested  |
-| any time  | Is the package to be published, and is its name free?                   | Look it up first; then take out `private`, by hand |
-| before M4 | Which features first, and are all six wanted?                           | M4a, then M4b                                      |
+| Needed     | Question                                                 | Recommendation                                     |
+| ---------- | -------------------------------------------------------- | -------------------------------------------------- |
+| any time   | Will there be a GitHub remote?                           | Without one, the workflow and macOS stay untested  |
+| any time   | Is the package to be published, and is its name free?    | Look it up first; then take out `private`, by hand |
+| before M4b | Are watch, git diff and a configuration file all wanted? | Yes, as M4b                                        |
 
 ## Open risks
 

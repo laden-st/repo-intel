@@ -13,16 +13,23 @@ import {
 } from "../lib/layout.ts";
 import { Untrusted } from "./parts.tsx";
 
-/** What stands out in the graph. Everything else steps back, unless nothing does. */
+/** What stands out in the graph. */
 export interface Marks {
   selected: string | undefined;
   /** The class of each file that stands out, by path. */
   classes: ReadonlyMap<string, string>;
+  /** Whether everything else steps back, unless nothing stands out. */
+  isRestFaded: boolean;
   /** Files to move into view. */
   center: readonly string[];
 }
 
-export const NO_MARKS: Marks = { selected: undefined, classes: new Map(), center: [] };
+export const NO_MARKS: Marks = {
+  selected: undefined,
+  classes: new Map(),
+  isRestFaded: false,
+  center: [],
+};
 
 const PADDING = 32;
 const MAX_FIT_ZOOM = 1.25;
@@ -226,7 +233,7 @@ function fit(cy: Core): void {
   }
 }
 
-function mark(cy: Core, { selected, classes, center }: Marks): void {
+function mark(cy: Core, { selected, classes, isRestFaded, center }: Marks): void {
   cy.batch(() => {
     cy.elements().removeClass(MARK_CLASSES);
     if (selected === undefined && classes.size === 0) return;
@@ -239,7 +246,7 @@ function mark(cy: Core, { selected, classes, center }: Marks): void {
       visible = visible.union(node);
     }
     visible = visible.union(visible.nodes().edgesWith(visible.nodes()));
-    cy.elements().difference(visible).addClass("faded");
+    if (isRestFaded) cy.elements().difference(visible).addClass("faded");
     file.addClass("selected");
   });
   show(cy, center);

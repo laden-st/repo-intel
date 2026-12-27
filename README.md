@@ -77,7 +77,7 @@ absolute path.
 | Command                            | What it does                                                                                                          |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `index`                            | Brings the index up to date. `--no-vectors` leaves out the embeddings and does not load the model; `--batch-size <n>` |
-| `status`                           | What the index holds, files that could not be parsed, `tsconfig.json` and workspace files that could not be loaded    |
+| `status`                           | What the index holds, files that could not be parsed, and `tsconfig.json` or similar that could not be loaded         |
 | `search <query>`                   | `--limit <n>`, `--path <prefix>`, `--lang <language>`, `--fts-only` (or `--no-vectors`)                               |
 | `symbol <query>`                   | Symbols by name or the start of a name. `--limit <n>`                                                                 |
 | `deps <path>`, `dependents <path>` | What a file imports, and what imports it. `--no-type-only`                                                            |
@@ -227,9 +227,13 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 - **A file** in the graph or in the list next to it opens the inspector: what it imports, what imports it, every file
   that a change can affect, colored by distance, and the declaration behind an export. A path in any other view leads
   there too.
-- **Large repositories:** up to 300 files are arranged neatly and up to 2000 quickly, both outside of the page, which
-  stays usable. More are not drawn until the path filter leaves fewer. The force layout is for up to 300 files and stops
-  after 8 s.
+- **What is around a file:** "The graph shows" in the inspector leaves only the files within 1 to 4 imports of it: what it
+  imports, directly or not, and what imports it. The path filter then applies to these. A file that is not drawn there takes
+  over when it is opened, and "Show all files" ends it.
+- **Large repositories:** up to 300 files with 750 imports are arranged neatly, and up to 2000 files with 4000 imports quickly,
+  both outside of the page, which stays usable. If that is not enough, files that are not indexed, such as declaration files
+  and JSON, are left out of the drawing, and the page says how many. If there is still too much, nothing is drawn until a filter
+  leaves less. The list counts all files in any case and shows the first 300. The force layout is for up to 300 files and stops after 8 s.
 - **Reindex** in the header is `POST /api/reindex`. Afterwards every view reads its data again.
 
 ## Repository map
@@ -267,7 +271,7 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 | `packages/web/src/elk.ts`                 | Runs ELK in a Web Worker                                                                                 |
 | `packages/web/src/styles.css`             | Tailwind, and the colors of the page and the graph                                                       |
 | `packages/web/src/components/`            | The views; `graph-canvas.tsx` is the only one that knows Cytoscape.js                                    |
-| `packages/web/src/lib/`                   | Functions without DOM: filter, elements, marks, choice of the layout, errors                             |
+| `packages/web/src/lib/`                   | Functions without DOM: which part is shown and fits, elements, marks, choice of the layout, errors       |
 | `packages/web/proxy.ts`                   | Passes `/api` on without weakening the checks of the server                                              |
 | `packages/web/vite.config.ts`             | Vite; names of the built files, their licenses, and the policy from `server/src/ui.ts`                   |
 | `packages/web/test/`                      | Tests of `lib/`, the client, the proxy and the rules for the sources                                     |
@@ -302,6 +306,7 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 | `packages/core/src/ast/parse.ts`          | `parseFile()`: runs `oxc-parser` on one file                                                             |
 | `packages/core/src/ast/symbols.ts`        | Declarations with their range, signature and JSDoc                                                       |
 | `packages/core/src/ast/modules.ts`        | Imports and exports in every syntactic form                                                              |
+| `packages/core/src/ast/commonjs.ts`       | What a CommonJS file exports: assignments to `module.exports` and `exports.x`                            |
 | `packages/core/src/ast/lines.ts`          | Converts offsets into lines and columns                                                                  |
 | `packages/core/src/ast/resolve.ts`        | Import specifier → repository path, confined to the root                                                 |
 | `packages/core/src/ast/lookups.ts`        | Whether `oxc-resolver` may look for a path without following a link to the outside                       |
@@ -381,7 +386,8 @@ connections see a scan in progress.
 
 When any file was added, removed or renamed, or a JSON file such as `tsconfig.json` or the
 `pnpm-workspace.yaml` at the root changed, the imports of all other files are resolved again from the
-database, without parsing. A `tsconfig.json` that cannot be loaded is reported in `result.warnings`, provided
+database, without parsing. The path aliases of a file come from the closest `tsconfig.json` or `jsconfig.json`; in a
+directory with both, the first one counts. One that cannot be loaded is reported in `result.warnings`, provided
 that a file with imports depends on it. This includes one that leads out of the repository through `extends` or
 `references`. Its directory then has no path aliases; those of a directory above do not apply. The file that
 declares the packages of a monorepo is reported too if it cannot be understood.
@@ -410,14 +416,16 @@ counted, in `result.unsupported`.
 | `files`       | Indexed file: stat data, content hash, line count, syntax error                                                         |
 | `symbols`     | Top-level declaration, class method or namespace member, with range, signature and JSDoc. Lines and columns are 1-based |
 | `imports`     | `import`, `export … from`, `import()` or `require("…")`, with its target                                                |
-| `exports`     | Exported name, or `export *`                                                                                            |
+| `exports`     | Exported name, `export *`, or what a CommonJS file assigns to `module.exports` and its properties                       |
 | `chunks`      | Piece of a file for search, at most 1000 characters, with its lines and the state of its embedding                      |
 | `chunks_fts`  | The words of a chunk (FTS5)                                                                                             |
 | `chunks_vec`  | The embedding of a chunk (`sqlite-vec`). Exists only after `embedPendingChunks()`                                       |
 | `index_state` | Setting of the index itself, such as the embedding model of the vectors                                                 |
 
 A constant or class property initialized with a function counts as a `function` or `method`. Declarations
-inside a function are not listed. CommonJS `module.exports` is not read as an export. A file that the parser
+inside a function are not listed. In a file without `export`, assignments to `module.exports`, `module.exports.x` and
+`exports.x` at the top level are exports, and `require()` in them leads on to the other file. Those in a function or
+an `if` are not seen, nor `Object.assign(exports, …)` and `Object.defineProperty(exports, …)`; see ADR 40. A file that the parser
 gives up on, such as one with a missing brace or nested too deeply, has chunks but no symbols, imports or
 exports. After an error that the parser recovers from, such as a misplaced decorator, it has them all the same.
 
@@ -428,7 +436,7 @@ The `resolution` of an import is one of:
 | `resolved`   | A file of the repository, stored in `resolved_path`. It may be one that is not indexed, such as JSON                       |
 | `builtin`    | A Node.js module                                                                                                           |
 | `external`   | A package from elsewhere, or a URL                                                                                         |
-| `unresolved` | A path or `tsconfig` alias that leads nowhere, outside the repository or to a denied file; a specifier computed at runtime |
+| `unresolved` | A path or alias of `paths` that leads nowhere, outside the repository or to a denied file; a specifier computed at runtime |
 
 In a monorepo, an import of a neighboring package is `resolved` to its source, without `pnpm install` or a
 build: where its `exports` or `main` name a file in `dist`, the import leads to the one in `src` that it is

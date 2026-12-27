@@ -9,7 +9,8 @@ import type {
   VariableDeclaration,
 } from "oxc-parser";
 
-import type { CodeSymbol, SymbolKind } from "../contracts.ts";
+import { WHOLE_MODULE, type CodeSymbol, type SymbolKind } from "../contracts.ts";
+import type { CommonJsExport } from "./commonjs.ts";
 import type { LineIndex } from "./lines.ts";
 import { boundNames, type ParsedExport } from "./modules.ts";
 
@@ -33,8 +34,9 @@ interface Declared {
 }
 
 /**
- * Top-level declarations, class members and the contents of namespaces, in source order. What is
- * declared inside a function is not listed.
+ * Top-level declarations, class members and the contents of namespaces, in source order. Also what a
+ * CommonJS file exports without declaring it first, as in `exports.a = () => {}`. What is declared inside a
+ * function is not listed.
  */
 export function extractSymbols(
   program: Program,
@@ -42,11 +44,14 @@ export function extractSymbols(
   comments: readonly Comment[],
   lines: LineIndex,
   exports: readonly ParsedExport[],
+  commonJs: readonly CommonJsExport[],
 ): ParsedSymbol[] {
   const symbols: ParsedSymbol[] = [];
   const docs = createDocLookup(source, comments);
+  // `exports.get = () => {}` does not export a function `get` that the file has as well.
+  const named = commonJs.length > 0 ? commonJs.filter(({ declared }) => !declared) : exports;
   const exportedNames = new Set(
-    exports.filter((entry) => entry.sourceSpecifier === null).map((entry) => entry.localName),
+    named.filter((entry) => entry.sourceSpecifier === null).map((entry) => entry.localName),
   );
 
   const add = (parentName: string | null, isExported: boolean, declared: Declared): void => {
@@ -181,7 +186,30 @@ export function extractSymbols(
     }
   };
 
-  for (const statement of program.body) visit(statement, null);
+  const visitAssigned = (value: Expression, { exportName, localName, range }: CommonJsExport) => {
+    const isFunction = isFunctionValue(value);
+    const isClass = value.type === "ClassExpression";
+    const name = localName ?? "default";
+    const other = exportName === WHOLE_MODULE ? "default" : "const";
+    add(null, true, {
+      name,
+      kind: isFunction ? "function" : isClass ? "class" : other,
+      range,
+      bodyStart: isFunction || isClass ? value.body?.start : undefined,
+    });
+    if (isClass) visitClass(value, name);
+  };
+
+  let next = 0;
+  for (const statement of program.body) {
+    visit(statement, null);
+    // They are in source order, too.
+    for (; next < commonJs.length; next++) {
+      const entry = commonJs[next];
+      if (!entry || entry.range.start >= statement.end) break;
+      if (entry.declared) visitAssigned(entry.declared, entry);
+    }
+  }
   return symbols;
 }
 
@@ -189,7 +217,7 @@ function isConstant({ kind }: VariableDeclaration): boolean {
   return kind !== "let" && kind !== "var";
 }
 
-function isFunctionValue(
+export function isFunctionValue(
   node: Expression | null | undefined,
 ): node is Extract<Expression, { type: "ArrowFunctionExpression" | "FunctionExpression" }> {
   return node?.type === "ArrowFunctionExpression" || node?.type === "FunctionExpression";

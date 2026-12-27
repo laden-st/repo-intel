@@ -123,7 +123,7 @@
   as JSON, or one that is indexed later in the same scan.
 - **Rejected alternative:** storing file ids as targets, which would need a second pass and lose the rest.
 - **Trade-off:** `symbols.kind` has no value for a namespace: only its members are listed, under its name.
-  `module.exports` is not an export, so an export chain that enters a CommonJS file ends as `not-found`.
+  What a CommonJS file exports is stored in the same columns (see 40).
   After a syntax error the rows are what the parser could save: all of them if it recovers, as from a required
   parameter after an optional one, and none if it returns no tree, as for a missing brace. Either way the error is
   stored with the file.
@@ -133,8 +133,16 @@
 - **Decision:** every path the resolver returns goes through `resolveInRepo()`. A path outside the root or
   denied by name is never stored. An import without a target is `unresolved` if its specifier is a path, a
   `#name` or matches `paths` in `tsconfig.json`. Otherwise it is `external`, unless it names a package of the
-  repository itself (see 35). The closest `tsconfig.json` is searched by our own code, up to the root, and passed
-  explicitly. The search ends at a file that is broken or a link to the outside: its directory has no aliases.
+  repository itself (see 35). The closest `tsconfig.json` or `jsconfig.json` is searched by our own code, up to the root, and
+  passed explicitly. The search ends at a file that is broken or a link to the outside: its directory has no aliases.
+- **`jsconfig.json`** goes through the same code as `tsconfig.json`, so all that is said here of one holds for both, and the tests
+  run the hostile cases of `tsconfig.json` under both names. In a directory with both, `tsconfig.json` counts, even if it is broken, as in editors
+  and TypeScript. The resolver itself sets `allowJs` for this name, and never looks for a `jsconfig.json` that it was not
+  told of: not next to a file, nor in a directory or a package that `extends` or `references` name (tried with the pipe, and held by a test).
+- **A directory with one of these names** is no configuration, as for TypeScript, and the search goes on. The resolver would go on to the
+  `tsconfig.json` in it, which nobody had checked: until M4a, `tsconfig.json/tsconfig.json` with `extends` led to a network path.
+- **A backslash in a name** is a separator on Windows only. A target with one is `unresolved` elsewhere, because a stored path cannot
+  have it, and `resolveInRepo()` would take `a\b.ts` for `a/b.ts`.
 - **The resolver is given less to decide.** It gets `modules: []`, so it does not search `node_modules`. Our own code finds
   the package there, up to the root. A copy is `external` at once, and nothing in it is opened. Only if the package is a
   link to a directory of this repository does the resolver look for it, and then only in the one `node_modules` where
@@ -205,12 +213,12 @@
   stored: it reads the closest `package.json` above the root if there is none inside; for a package in `extends` it
   searches `node_modules` above the root; and for an alias that names the root itself it looks for `<root>.ts` next to it.
   A link that is swapped between the check and the resolver is followed (see 6). A missing package is `external` even if `paths`
-  has the fallback `*`, which matches everything. `jsconfig.json` is not read. In `oxc-resolver` 11.25, aliases from project
+  has the fallback `*`, which matches everything. In `oxc-resolver` 11.25, aliases from project
   `references` do not work if a directory above has `#` in its name.
 
 ## 12. Imports are resolved again, all of them, when the tree changes
 
-- **Decision:** the scan hashes the path of every file it meets, the content of `tsconfig*.json`,
+- **Decision:** the scan hashes the path of every file it meets, the content of `tsconfig*.json`, `jsconfig*.json`,
   `package.json` and the `pnpm-workspace.yaml` at the root up to 1 MiB, and the stat data of other JSON files. If the hash differs from the one the stored targets were resolved against, all imports in files that were not
   parsed are resolved again from their stored specifier. The stored hash is deleted when a scan writes its
   first file and written back at the end.
@@ -242,7 +250,7 @@
 - **Decision:** `resolveExportChain()` applies the ECMAScript rules: a named export wins over `export *`,
   `export *` does not pass on `default`, and two different exports reached through `export *` are
   `ambiguous`. A type is only considered if there is no value of that name. Each name is looked up once per
-  file, so cycles of barrels end.
+  file, so cycles of barrels end. For the ways between CommonJS and ES modules see 40.
 - **Why:** taking the first match would point to a declaration that the program does not use. Types do not
   exist at runtime, so they cannot make a value ambiguous.
 - **Rejected alternative:** the TypeScript language service, which the stack rules out.
@@ -529,8 +537,9 @@
 
 ## 33. The graph: Cytoscape.js, and ELK in a worker of its own
 
-- **Decision:** `elkjs` 0.12.2 arranges the files in a Web Worker, and Cytoscape.js 3.35.1 draws them where it says. Up to 300 files ELK uses its normal settings, up to 2000 the placement `SIMPLE` with a thoroughness of 1. More
-  files are not drawn. `cose` can be chosen for up to 300 files; it runs a few steps per frame and stops after 8 s. Selecting
+- **Decision:** `elkjs` 0.12.2 arranges the files in a Web Worker, and Cytoscape.js 3.35.1 draws them where it says. Up to 300 files with 750 imports ELK
+  uses its normal settings, up to 2000 files with 4000 imports the placement `SIMPLE` with a thoroughness of 1. More
+  is not drawn. `cose` can be chosen for up to 300 files; it runs a few steps per frame and stops after 8 s. Selecting
   a file only changes classes and never starts a layout. A layout that is out of date is stopped by ending the worker, but
   not before the worker has answered once.
 - **Why:** measured with Node.js on a Ryzen 5 3550H, for graphs with 2.4 imports per file:
@@ -542,6 +551,23 @@
   | 1000  | 8.4 s | 1.9 s      | 31 s               |
   | 2000  | 25 s  | 3.8 s      |                    |
 
+  The imports count at least as much as the files. A later measurement with a less friendly graph, in which one import in twenty
+  goes back and many skip layers (Node.js, two at a time on the same machine):
+
+  | Files | Imports | ELK    | ELK, quick     |
+  | ----- | ------- | ------ | -------------- |
+  | 300   | 720     | 2.2 s  |                |
+  | 300   | 1200    | 5.3 s  | 2.1 s          |
+  | 300   | 2400    | 15.9 s |                |
+  | 300   | 3000    |        | 7.6 s          |
+  | 1000  | 2400    |        | 3.9 s          |
+  | 1000  | 5000    |        | 15.7 s         |
+  | 2000  | 4800    |        | 12.4 s         |
+  | 2000  | 8000    |        | more than 25 s |
+
+  In Chromium, 1800 files with 3800 imports took 13.6 s and 2000 with 5000 took 24.9 s, and the page stood still for 1 to 1.3 s
+  in between. For `cose` the imports hardly matter: it compares all pairs of files in each step.
+
   So `cose` is no way out for large graphs. The number of its steps cannot be planned either: in a page in the background, a
   step took four times as long as in Node.js. Only a clock keeps the promise.
 
@@ -549,6 +575,8 @@
   stopped at the same point. It happened when the filter was changed while the first graph was arranged: in 18 of 27 tries on
   a busy machine, and in none of 23 after the change.
 
+- **Files that are not indexed** (declaration files, JSON) are counted on their own. As long as everything fits, they are drawn like the others. If
+  not, they are the first to go, because nothing is known of what they import, and the page says how many are missing. The list next to the graph still counts them, the file that the graph is around stays in any case, and to open one narrows the filter until it is drawn.
 - **Rejected alternatives:** `cytoscape-elk` 2.4.0, which runs ELK in the page, cannot be stopped, does not handle its errors
   and brings `elkjs` 0.9.3; `cose` as the fallback for more than 300 files; `stress` of ELK (32 s for 300 files).
 - **Trade-off:** about 30 lines of our own instead of the adapter. The lines are drawn straight, not along the routes of ELK.
@@ -688,3 +716,47 @@
 - **Rejected alternatives:** `serveStatic` of Hono, which makes a path from the request; reading the directory at the start, which would
   serve whatever lies there; hashes in the names, which only help caches, and `no-store` forbids those; a second port for the page, which would need CORS.
 - **Trade-off:** 2.3 MB of memory, and the page is sent again at every start. After a new build, the server has to be started again.
+
+## 40. CommonJS exports are read from the assignments at the top level
+
+- **Decision:** `ast/commonjs.ts` goes through the statements of a file in order and follows `module.exports = …`,
+  `module.exports.x = …` and `exports.x = …`, also in chains (`exports = module.exports = …`) and behind `const x =`. What a later
+  assignment replaces is dropped. The properties of an object that is assigned are exports. No column is new.
+- **Objects:** `module.exports`, `exports` and every variable at the top level that gets an object literal are followed as what they hold, so
+  `exports.x` counts only as long as `exports` is what the file exports, and `const api = { a }; api.b = b; module.exports = api` has `a` and `b`.
+- **Names:** all of a file is the export `module.exports`, the name that Node.js uses for it between both kinds of modules. An import of
+  `default` leads there, unless there is an `exports.default`: that comes first for compilers and bundlers, though not for
+  Node.js. `require()` asks for the same name, and gets the namespace `*` if the other file is an ES module. `export = x` and
+  `import x = require()` of TypeScript are the same two things and get the same name. Only the name after `export =` is followed, not what is in a literal.
+- **Re-exports:** `require("./x")`, `require("./x").y` and names that were bound to them at the top level, by `const x =` or
+  `const { y } =`, are stored like `export { y } from "./x"`. `module.exports = require("./x")` and `...require("./x")` are stored like
+  `export *` as well.
+- **Symbols:** a value that is written in the assignment itself is listed as a symbol, as `export const` or `export default` would be. Of the
+  properties of an object only functions and classes are, like the members of a class. Such a value can have the name of something else in the
+  file (`function get() {}`, `exports.get = () => {}`), so for a CommonJS file the declaration in the lines of the export is taken first.
+- **Which files:** those without any `export`. An `import` does not matter, since compilers let both stand together.
+- **Why:** without this, an export chain ended at every CommonJS file, and functions such as `exports.find = function () {}` were in no
+  list of symbols. Compilers announce every name with `exports.a = exports.b = void 0`; that is an export without a declaration, until a later statement says more.
+- **Rejected alternatives:** `cjs-module-lexer` of Node.js, a new dependency that only gives names, without lines or origin; rows for
+  `default` in every CommonJS file, which the source does not have; any assignment anywhere in the file, which would take
+  `exports` of a wrapper function or an unused branch for ours.
+- **Trade-off:** not seen are assignments in a function, an `if` or a `try`, what `Object.assign(exports, …)` and
+  `Object.defineProperty(exports, …)` add, `__exportStar()`, wrappers such as UMD, and properties of a function that was declared first. These
+  names are `not-found`, and so are names that are numbers. In 525 installed files (2046 names), no name was found that is not there at
+  runtime. If several declarations share a line, the wrong one can be shown. An ES module with `export { f as "module.exports" }` gets a `default` that it does not have. If two spread
+  modules have the same name, the answer is `ambiguous`, while at runtime the last one wins; a property of the object itself always comes
+  first, also if it stands before the spread. `require("./x").default` of a file without one leads to all of it, not to nothing.
+
+## 41. The graph can show only what is around a file
+
+- **Decision:** the page keeps the files within k imports of one file, with k from 1 to 4: those that it reaches by its imports, and those that
+  reach it. The way never turns around. All imports between these files are drawn. It is worked out in the page (`selectAround()`), which has the whole
+  graph already, so the API did not change.
+- **With the other controls:** choosing it clears the path filter, which afterwards applies to what is around the file. Selecting another
+  file in it changes nothing, so that the picture stays; a file that is not drawn there takes over with the same distance when it is opened. Nothing is faded meanwhile.
+- **Why:** in a graph of 1000 files, one file and what it has to do with others cannot be found by looking. A directory as the filter cuts off exactly
+  the imports that lead out of it.
+- **Rejected alternatives:** every file within k steps in any direction, which at k = 2 brings in all files that share a helper such as
+  `utils/index.ts`; following the selection, which would arrange the graph again at every click; a parameter of the API, which would need another request for
+  something that is known.
+- **Trade-off:** around a file that hundreds of others import, even one step can be too much to draw. The page says so, and a filter helps.

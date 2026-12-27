@@ -12,7 +12,13 @@ import {
   validateCitation,
   type Database,
 } from "../src/index.ts";
-import { createRepo, indexRepo } from "./helpers.ts";
+import {
+  createLinks,
+  createRepo,
+  createTempDirectory,
+  indexRepo,
+  writeRepoFile,
+} from "./helpers.ts";
 
 const targetsOf = (db: Database, path: string) =>
   getFileDependencies(db, path).map(({ specifier, path: target }) => [specifier, target]);
@@ -71,15 +77,37 @@ test("a backslash in a name does not make it a path", (t) => {
   assert.equal(resolveInRepo(root, "src\\a\\b.ts").path, "src/a/b.ts");
 });
 
-// The import is found under its own name, and then the backslash is taken for a separator.
-const todo = "Needs a change in ast/resolve.ts";
-test("an import of a name with a backslash does not lead to another file", { todo }, (t) => {
+test("an import of a name with a backslash does not lead to another file", (t) => {
   if (process.platform === "win32") return t.skip("Not on Windows, where it is a separator");
   const repo = createRepo(t, {
     "src/a\\b.ts": "export const odd = 1;\n",
     "src/a/b.ts": "export const plain = 1;\n",
-    "src/use.ts": 'import "./a\\\\b";\n',
+    "src/dir\\c/d.ts": "export {};\n",
+    "src/dir/c/d.ts": "export {};\n",
+    "tsconfig.json": JSON.stringify({ compilerOptions: { paths: { "@odd": ["./src/a\\b.ts"] } } }),
+    "src/use.ts": ["./a\\b", "./a/b", "./dir\\c/d", "@odd", "./link"]
+      .map((specifier) => `import ${JSON.stringify(specifier)};\n`)
+      .join(""),
   });
-  const { db } = indexRepo(t, repo);
-  assert.deepEqual(targetsOf(db, "src/use.ts"), [["./a\\b", null]]);
+  assert.ok(createLinks(repo, { "src/link.ts": "src/a\\b.ts" }));
+  assert.deepEqual(targetsOf(indexRepo(t, repo).db, "src/use.ts"), [
+    ["./a\\b", null],
+    ["./a/b", "src/a/b.ts"],
+    ["./dir\\c/d", null],
+    ["@odd", null],
+    ["./link", null],
+  ]);
+});
+
+test("a backslash in the path of the repository does not cost its imports", (t) => {
+  if (process.platform === "win32") return t.skip("Not on Windows, where it is a separator");
+  const repo = join(createTempDirectory(t), "odd\\name");
+  const config = { compilerOptions: { paths: { "@a": ["./src/a.ts"] } } };
+  writeRepoFile(repo, "src/a.ts", "export {};\n");
+  writeRepoFile(repo, "tsconfig.json", JSON.stringify(config));
+  writeRepoFile(repo, "src/use.ts", 'import "./a";\nimport "@a";\n');
+  assert.deepEqual(targetsOf(indexRepo(t, repo).db, "src/use.ts"), [
+    ["./a", "src/a.ts"],
+    ["@a", "src/a.ts"],
+  ]);
 });

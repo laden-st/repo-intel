@@ -368,7 +368,7 @@ test("exports: every form, with its origin", () => {
   assert.equal(exports.find((entry) => entry.exportName === "overloaded")?.line, 9);
 });
 
-test("`export =` is the default export", () => {
+test("`export =` is all that the file exports", () => {
   const { exports } = parseFile("legacy.cts", "class Legacy {}\nexport = Legacy;");
-  assert.deepEqual([exports[0]?.exportName, exports[0]?.localName], ["default", "Legacy"]);
+  assert.deepEqual([exports[0]?.exportName, exports[0]?.localName], ["module.exports", "Legacy"]);
 });
