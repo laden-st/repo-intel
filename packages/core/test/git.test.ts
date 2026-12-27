@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -204,7 +205,8 @@ test("a file .git leads only to a place that leads back", async (t) => {
   victim.git("worktree", "add", "--quiet", linked.path);
   assert.deepEqual((await diff(t, linked.path)).changed, []);
 
-  const real = join(victim.path, ".git/worktrees/linked");
+  // Without links, as git writes it. On macOS, the temporary directory is behind one.
+  const real = join(realpathSync.native(victim.path), ".git/worktrees/linked");
   const parent = createTempDirectory(t);
   const repo = join(parent, "repo");
   writeRepoFile(repo, "a.ts", "export {};\n");
