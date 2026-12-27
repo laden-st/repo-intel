@@ -91,7 +91,7 @@ export async function createTransformersEmbedder({
   const isCached = MODEL_FILES.every((file) => existsSync(join(directory, file)));
   if (offline && !isCached) {
     throw new Error(
-      `${MODEL} is not in ${cacheDir}. Create the embedder once without "offline" to download it.`,
+      `${MODEL} is not in ${cacheDir}. Run "repo-intel index" once without --offline to download it.`,
     );
   }
 

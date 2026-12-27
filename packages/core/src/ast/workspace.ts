@@ -16,6 +16,11 @@ export interface WorkspacePackage {
 export interface Workspace {
   /** The package of this repository that an import of `name` from a file in this directory means. */
   find(importerDirectory: string, name: string): WorkspacePackage | undefined;
+  /**
+   * The same if a link is installed under this name. `target` is where it leads: to a package, whatever its
+   * name is, or to a directory of the package with this name, such as its build.
+   */
+  findLinked(importerDirectory: string, name: string, target: string): WorkspacePackage | undefined;
   /** The file that declares the packages, if it could not be understood. There are none then. */
   broken?: string;
 }
@@ -36,9 +41,10 @@ const LOCAL_VERSION = /^(?:workspace|link|file):/;
  */
 export function openWorkspace(root: RepoRoot, heartbeat?: () => void): Workspace {
   const declaration = readDeclaration(root);
-  if (!declaration) return { find: () => undefined };
+  const nothing: Workspace = { find: () => undefined, findLinked: () => undefined };
+  if (!declaration) return nothing;
   const globs = parseGlobs(declaration.patterns);
-  if (!globs) return { find: () => undefined, broken: declaration.path };
+  if (!globs) return { ...nothing, broken: declaration.path };
 
   const members = new Set<string>();
   const packages = new Map<string, WorkspacePackage | undefined>();
@@ -50,6 +56,7 @@ export function openWorkspace(root: RepoRoot, heartbeat?: () => void): Workspace
     if (typeof name !== "string") continue;
     packages.set(name, packages.has(name) ? undefined : { directory, manifest });
   }
+  const byDirectory = new Map([...packages.values()].map((found) => [found?.directory, found]));
 
   const outsiders = new Map<string, JsonObject | null | undefined>();
   /** The closest `package.json` of a directory, or undefined if that is one of the packages. */
@@ -64,12 +71,21 @@ export function openWorkspace(root: RepoRoot, heartbeat?: () => void): Workspace
     return manifest;
   }
 
+  function isMeantBy(importerDirectory: string, name: string): boolean {
+    const outsider = outsiderFor(importerDirectory);
+    return outsider === undefined || leavesToWorkspace(outsider, name);
+  }
+
   return {
     find(importerDirectory, name) {
       const found = packages.get(name);
-      if (!found) return undefined;
-      const outsider = outsiderFor(importerDirectory);
-      return outsider === undefined || leavesToWorkspace(outsider, name) ? found : undefined;
+      return found && isMeantBy(importerDirectory, name) ? found : undefined;
+    },
+    findLinked(importerDirectory, name, target) {
+      const own = packages.get(name);
+      const isInOwn = own && (own.directory === "." || target.startsWith(`${own.directory}/`));
+      const found = byDirectory.get(target) ?? (isInOwn ? own : undefined);
+      return found && isMeantBy(importerDirectory, name) ? found : undefined;
     },
   };
 }

@@ -105,7 +105,9 @@ starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
   decided by its key and by `--offline` (see [MCP server](#mcp-server)). If embedding takes longer than 5 s, `index` says how
   long the rest will take. It can be stopped, and goes on the next time.
 - **Output:** `stdout` holds the result alone, with `--json` as one document that matches a schema in
-  `contracts.ts`. Progress and errors go to `stderr`; after an error, `stdout` is empty.
+  `contracts.ts`. Progress and errors go to `stderr`; after an error, `stdout` is empty. Nobody has to read `stderr`: if it is
+  closed, every command goes on, also `watch`, `serve` and `mcp`, and what it would have said there is lost. If `stdout` is closed, a
+  command ends, `watch` with its next result; only `serve` goes on.
 - **Exit codes:** 0 done, also if files could not be parsed or embedded; 1 failed, or the citation is not valid;
   2 wrong usage; 130 interrupted, except for `watch`, which ends with 0 after Ctrl+C. After Ctrl+C, what was finished is kept, and the next `index` goes on from there. A second
   Ctrl+C does not wait. It can leave a small `repo-intel-scan-*` directory in the temporary directory, which an `index` after a week or more removes. After `diff`, it can be a `repo-intel-git-*` directory with the names of
@@ -157,7 +159,8 @@ An optional `repo-intel.json` at the root of the repository leaves out files and
 ```
 
 The patterns are those of `.gitignore`, with `/` on every system and without `!`. This is the only setting, and it can only leave out more: nothing in this file brings back what
-`.gitignore` or the list of [what is never indexed](#what-is-never-indexed) leaves out. If the file has a mistake, another key or more than 64 KiB, the
+`.gitignore` or the list of [what is never indexed](#what-is-never-indexed) leaves out. It is also the way to leave out what Yarn puts next to the
+code, such as `.pnp.cjs` and `.yarn/`, if it is committed. If the file has a mistake, another key or more than 64 KiB, the
 scan fails and says why, and the index stays as it was.
 
 ## MCP server
@@ -177,7 +180,8 @@ this:
 }
 ```
 
-With an installed package, `"command": "repo-intel"` and `"args": ["mcp", "--repo", "<path>"]` do the same.
+With an installed package, `"command": "repo-intel"` and `"args": ["mcp", "--repo", "<path>"]` do the same. On Windows this is a `.cmd` file, which some
+clients cannot start: they need `node` and the path of `lib/cli/src/index.js` in the package.
 
 | Tool                 | What it does                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -234,7 +238,8 @@ for anything (exit code 130). The index has to exist already.
 Answers match the schemas in `contracts.ts`. Errors are `{ "error": { "code", "message" } }`: 400 for wrong input, an
 unknown parameter or an invalid path; 403 for a path that is denied or outside the repository, or a foreign `Host` or
 `Origin`; 404 for a path that does not exist or is not indexed, and for an unknown route; 409 while another reindex or
-another program updates the index; 413 for a body over 1 MiB; 500 without details, which are in `stderr`.
+another program updates the index; 413 for a body over 1 MiB; 500 without details, which are in `stderr`; 503 while the
+server stops. A request that is not valid HTTP, or has `%2e%2e` in its path, gets a 400 without a body.
 
 The server is for programs on this machine only, and any of them can use it: there is no login.
 
@@ -396,6 +401,8 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 
 ## Using the core
 
+It is not published on its own. This is for code in a package of this repository that depends on `@repo-intel/core`.
+
 ```ts
 import {
   createCoreIndexer,
@@ -499,7 +506,8 @@ The `resolution` of an import is one of:
 
 In a monorepo, an import of a neighboring package is `resolved` to its source, without `pnpm install` or a
 build: where its `exports` or `main` name a file in `dist`, the import leads to the one in `src` that it is
-made from. This works for packages that are declared in `pnpm-workspace.yaml` or in `workspaces` of the
+made from. Installing or building them later does not change that, unless something else is installed under this name. This works for packages
+that are declared in `pnpm-workspace.yaml` or in `workspaces` of the
 `package.json` at the root. If there is no such source, the import is `external`. The rules are in ADR 35 in
 [docs/DECISIONS.md](docs/DECISIONS.md).
 
@@ -541,7 +549,7 @@ if nothing is related, so a list of hits with `vector` only is a weak answer.
 
 Vectors are optional. Without `sqlite-vec`, an embedder or vectors of the same model, `searchCodeHybrid()`
 returns the text results and says why. On a Ryzen 5 3550H the model takes about 75 ms per chunk, and this
-repository has about 1,750 chunks. `embedPendingChunks()` can be aborted with a `signal` and continued later.
+repository has about 2,200 chunks. `embedPendingChunks()` can be aborted with a `signal` and continued later.
 With another model, all vectors are dropped and made again.
 
 `validateCitation(db, "src/a.ts:10-20")` checks a citation against the index: format, path, and that the

@@ -9,11 +9,15 @@ import { text } from "node:stream/consumers";
 import { before, test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
+import { createGitRepo } from "../packages/core/test/git-repo.ts";
 import {
   copyFixture,
   createTempDirectory,
+  onCleanup,
   writeCrashingFile,
+  writeRepoFile,
 } from "../packages/core/test/helpers.ts";
+import { waitUntil } from "../packages/core/test/processes.ts";
 import { VERSION } from "../packages/core/src/version.ts";
 import { UI_FILES } from "../packages/server/src/ui.ts";
 import { send } from "../packages/server/test/helpers.ts";
@@ -79,6 +83,40 @@ test("index, search and the command itself work", LIMIT, async (t) => {
   // As it is found in PATH.
   const { stdout } = await pnpm(directory, `exec repo-intel status --repo "${repo}"`);
   assert.match(stdout, /^Files: 24, /m);
+});
+
+test("watch, diff and repo-intel.json work", LIMIT, async (t) => {
+  const { path: repo } = createGitRepo(t, {
+    "a.ts": "export const a = 1;\n",
+    "b.ts": 'import { a } from "./a.ts";\nexport const b = a;\n',
+    "old/c.ts": 'import "../b.ts";\n',
+    "repo-intel.json": '{ "exclude": ["old/"] }',
+  });
+  const watch = spawn(process.execPath, [main, "watch", "--repo", repo, "--no-vectors"], {
+    cwd: directory,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const closed = once(watch, "close");
+  onCleanup(t, async () => {
+    watch.kill("SIGKILL");
+    await closed;
+  });
+  const written = { stdout: "", stderr: "" };
+  for (const name of ["stdout", "stderr"] as const) {
+    watch[name].setEncoding("utf8").on("data", (chunk: string) => (written[name] += chunk));
+  }
+  await waitUntil("it watches", () => /^Watching /m.test(written.stderr));
+  assert.match(written.stdout, /^Indexed 2 files .*\nSkipped: .*\b1 ignored\b/);
+
+  writeRepoFile(repo, "a.ts", "export const a = 2;\n");
+  writeRepoFile(repo, "d.ts", 'import "./b.ts";\n');
+  await waitUntil("the new file is indexed", () => written.stdout.includes("Indexed 3 files"));
+  const diff = await cli("diff", "--repo", repo);
+  const [, ...lines] = diff.stdout.split("\n");
+  assert.deepEqual(lines, ["M  a.ts", "A  d.ts", "", "Can be affected:", "1  b.ts", ""]);
+
+  writeRepoFile(repo, "repo-intel.json", '{ "exclude": [] }');
+  await waitUntil("nothing is left out", () => written.stdout.includes("Indexed 4 files"));
 });
 
 test("serve --ui answers with the page and the API", LIMIT, async (t) => {

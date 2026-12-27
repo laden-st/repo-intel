@@ -364,6 +364,8 @@
   print no result. `watch` runs until it is stopped too, but is `index` again and again: it has the options of `index`, prints one result for
   each update, with `--json` on one line each, and ends with 0 after Ctrl+C. `run.ts` loads the servers only when they are called, which a test holds: `search` must not wait for the HTTP
   server and the MCP library.
+- **Nobody has to read the output.** A reader of `stdout` that closes it, like `head`, ends a command with 0. `run.ts` ignores `EPIPE` on `stderr` for all commands: a client of
+  `serve` or `mcp` may close it after the start, and until M5 the next line of the log ended the server. Other errors of `stderr` still do.
 - **Why:** a dozen commands with few options need no framework. A file name or a line of code can contain escape sequences
   that rewrite the terminal. A failed embedding is not a failure of `index`: the index is complete for everything
   else.
@@ -607,7 +609,16 @@
 - **Decision:** if an import would be `external`, `ast/workspace.ts` checks whether it names a package that the
   repository declares as its own, and `ast/package-entry.ts` reads from its `package.json` which file is meant. A path in
   `dist` is replaced by the one in `src` that it is made from. `oxc-resolver` finds the extension, `resolveInRepo()` has
-  the last word. Imports that are `resolved`, `builtin` or `unresolved` stay as they are.
+  the last word. Imports that are `builtin` or `unresolved` stay as they are, and so do those that an alias or the package of the file itself resolves.
+- **Installed packages:** where an import leads to a source without an installation, it leads there with one as well, built or not. If a link in `node_modules` leads to a package of the workspace, its source is
+  looked for in the same way first, and what `oxc-resolver` finds only counts if there is none. Until M5 it was the other way round. Between `install` and `build`, `main` names a file that is not there yet, so the
+  import led to an `index.js` or `index.d.ts` next to the `package.json`, if there was one, and stayed there until the tree changed.
+- **What is installed decides which package is meant,** not its name: with `"lib": "link:../fork"` or `"other": "workspace:fork@*"` it is `fork`. A link to the outside is `external`. A link into a directory of the package that has
+  the name means that package, since pnpm links to the build if `publishConfig.directory` names it. If `node_modules` itself is a link to the outside, as in a second working tree that shares it, nobody looks into it, and names count as after a clone.
+- **More is found with an installation** in a few cases: a package behind a `#name` of `imports`, a specifier with `?url`, a name that two packages share, and an `index` where `main` names a build
+  directory other than `dist`. As with every change in `node_modules`, the index notices it when the tree changes (see 12).
+- **Files next to each other:** `x.ts` comes before `x.js`, since the second is often made from the first. `index.cjs` and `index.mjs` that are there come before an `index.ts`, because then they are written by hand.
+- **Package managers:** the tests have the same monorepo for npm, Yarn with links and with Plug'n'Play, Bun with isolated installs and pnpm, after a clone, installed and built.
 - **Why:** after a clone nothing is installed or built, and the target would be in `dist`, which is on the deny list. In
   typescript-eslint this hid 1,016 of 6,471 imports, 19 % of those inside of the repository, so dependents and impact were
   incomplete. The entry of a package is checked before anything touches the disk, so this step never looks into `dist`, and a
@@ -674,7 +685,7 @@
 - **Why:** the page, the signals and everything on Linux had never been run by a test. The first runs found a tab lost in
   Firefox, a violation of the policy at every start, and an import that leads to a wrong file on Linux.
 - **The package** is tested as it is installed: `pnpm test:package` packs it, adds it to an empty directory outside of this repository,
-  and runs `index`, `search`, `serve --ui` and `mcp` there. Only this shows a forgotten `.ts` or a missing dependency.
+  and runs `index`, `search`, `watch`, `diff`, `serve --ui` and `mcp` there. Only this shows a forgotten `.ts` or a missing dependency.
 - **Rejected alternatives:** `@playwright/test`, a second test runner next to `node:test`; the development server of Vite,
   which has no policy; the browser tests as a part of `pnpm test`, which would then need 1.2 GB of browsers everywhere;
   inotify for links, which does not tell of a `stat`.

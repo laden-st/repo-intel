@@ -4,7 +4,7 @@ import { runIndex } from "./commands/index.ts";
 import { runQuery } from "./commands/query.ts";
 import { runSearch } from "./commands/search.ts";
 import { runWatch } from "./commands/watch.ts";
-import { endWithReader, logError, writeText } from "./output.ts";
+import { endWithReader, goOnWithoutLog, logError, writeText } from "./output.ts";
 
 export const EXIT_OK = 0;
 /** The command could not be carried out, or a citation is not valid. */
@@ -14,6 +14,7 @@ export const EXIT_USAGE = 2;
 
 /** Runs one command and returns the exit code. Only results go to stdout. */
 export async function run(args: readonly string[]): Promise<number> {
+  goOnWithoutLog();
   try {
     const commandLine = parseCommandLine(args);
     // The two programs go on, or stop in their own way.

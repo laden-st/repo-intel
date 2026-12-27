@@ -89,7 +89,10 @@ export function createApp({ context, getPort, corsOrigins = [], ui, signal }: Ap
   });
   app.all("/mcp", (c) => mcp.fetch(c.req.raw));
 
-  app.get("/api/health", (c) => c.json({ ok: true, version: VERSION }));
+  app.get("/api/health", (c) => {
+    readQuery(c, {});
+    return c.json({ ok: true, version: VERSION });
+  });
 
   app.get("/api/status", (c) => {
     readQuery(c, {});
@@ -164,6 +167,7 @@ export function createApp({ context, getPort, corsOrigins = [], ui, signal }: Ap
   /** The reindex that is running. A second one would do the same work and compete for the index. */
   let reindexing: Promise<IndexResult> | undefined;
   app.post("/api/reindex", async (c) => {
+    readQuery(c, {});
     const { noVectors } = parseReindexBody(await c.req.text());
     if (reindexing) {
       throw new HttpError(409, "REINDEX_RUNNING", "Another reindex has not finished yet");

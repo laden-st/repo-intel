@@ -44,15 +44,16 @@ const RESOLVE_OPTIONS: NapiResolveOptions = {
 
 /**
  * For the source of a package: `dist/x.js` can be made from any kind of file, by a bundler as well.
+ * TypeScript for the same kind of module comes first, then the file itself, which may be written by hand.
  * The path is chosen already, so the `main` of a directory in the package has no say.
  */
 const SOURCE_OPTIONS: NapiResolveOptions = {
   ...RESOLVE_OPTIONS,
   extensionAlias: {
-    ".js": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx"],
+    ".js": [".ts", ".tsx", ".js", ".mts", ".cts", ".jsx"],
     ".jsx": [".tsx", ".jsx"],
-    ".mjs": [".mts", ".ts", ".tsx", ".mjs", ".js"],
-    ".cjs": [".cts", ".ts", ".tsx", ".cjs", ".js"],
+    ".mjs": [".mts", ".mjs", ".ts", ".tsx", ".js"],
+    ".cjs": [".cts", ".cjs", ".ts", ".tsx", ".js"],
   },
 };
 
@@ -503,23 +504,28 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     file: string,
     request: string,
     scope: Scope,
-  ): { isCopy: boolean; path?: string | undefined } | undefined {
+  ): { isCopy: true } | { isCopy: false; directory: string; path: string | undefined } | undefined {
     const [, name] = PACKAGE_SPECIFIER.exec(request) ?? [];
     if (!name || PARENT_SEGMENT.test(request) || hasDrive(request)) return undefined;
     let directory = file;
     do {
       directory = dirname(directory);
       const modules = join(directory, "node_modules");
-      if (follow(modules) === "missing") continue;
+      const place = follow(modules);
+      if (place === "missing") continue;
+      // Nothing can be said about what is installed there.
+      if (place === "outside") return undefined;
       const found = follow(join(modules, name));
-      if (found === "outside") return undefined;
+      // Whatever that is, it is not the package of the workspace either.
+      if (found === "outside") return { isCopy: true };
       if (found === "missing" || !found.isDirectory) continue;
       if (isInstalled(found.absolutePath)) return { isCopy: true };
       const isAllowed = [request, cutAt(request, "#")].every(
         (each) => isSafe(join(modules, each)) && isSafePackage(modules, each),
       );
       const local: Scope = { ...scope, usesManifest: true, modules };
-      return { isCopy: false, path: isAllowed ? find(file, request, local) : undefined };
+      const path = isAllowed ? find(file, request, local) : undefined;
+      return { isCopy: false, directory: found.absolutePath, path };
     } while (relativeInside(root.path, directory) !== "");
     return undefined;
   }
@@ -546,14 +552,28 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     return path;
   }
 
-  /** The source behind an import of a package of this repository, whether or not it is installed. */
+  /** The repository path of a directory that a link leads to. It can be the root, or a `dist`. */
+  function toDirectory(absolutePath: string): string {
+    return confine(absolutePath) ?? (relativeInside(root.path, absolutePath) || ".");
+  }
+
+  /**
+   * The source behind an import of a package of this repository, whether or not it is installed. If it is,
+   * `installed` is where the link leads, and the package there can have another name.
+   */
   function resolveInWorkspace(
     importer: string,
     specifier: string,
     condition: ConditionName,
+    installed?: string,
   ): string | undefined {
     const [, name, file] = PACKAGE_SPECIFIER.exec(specifier) ?? [];
-    const found = name === undefined ? undefined : workspace.find(posix.dirname(importer), name);
+    if (name === undefined) return undefined;
+    const from = posix.dirname(importer);
+    const found =
+      installed === undefined
+        ? workspace.find(from, name)
+        : workspace.findLinked(from, name, toDirectory(installed));
     if (!found) return undefined;
     const { directory, manifest } = found;
     const subpath = file === undefined ? "." : `./${file}`;
@@ -607,6 +627,7 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
       usesManifest: false,
     };
     let found: string | undefined;
+    let isLinked = false;
     if (isPath) found = find(file, request, scope);
     else if (isSafe(join(dirname(file), "package.json"))) {
       // The resolver looks into the closest `package.json` for every name.
@@ -627,7 +648,13 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
         const installed = findInstalled(file, name, outer);
         // Installed as a copy, not as a link: this is not the package of the workspace.
         if (installed?.isCopy) return unlocated("external");
-        found ??= installed?.path;
+        if (!installed) continue;
+        isLinked = true;
+        // First as without an installation, so that this changes nothing. The resolver would take an
+        // `index` next to the `package.json` as long as `dist` has not been built.
+        const source = resolveInWorkspace(importer, name, condition, installed.directory);
+        if (source !== undefined) return { resolution: "resolved", path: source };
+        found ??= installed.path;
       }
     }
     if (found !== undefined) {
@@ -638,7 +665,8 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     // `#name` is defined by the package.json of the importing package itself.
     const isOwn = isPath || isInternal || isAlias(options, specifier);
     if (isOwn) return unlocated("unresolved");
-    const source = resolveInWorkspace(importer, specifier, condition);
+    // What is installed counts, also if nothing was found in it.
+    const source = isLinked ? undefined : resolveInWorkspace(importer, specifier, condition);
     return source === undefined ? unlocated("external") : { resolution: "resolved", path: source };
   }
 

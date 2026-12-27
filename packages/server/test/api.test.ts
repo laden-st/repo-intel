@@ -92,6 +92,7 @@ test("wrong input is refused with 400 and a reason", async (t) => {
     ["/api/deps?path=", /^path: /],
     ["/api/export?path=src/index.ts", /^name: /],
     ["/api/status?x=1", /x/],
+    ["/api/health?x=1", /x/],
   ];
   await Promise.all(
     cases.map(async ([path, message]) => {

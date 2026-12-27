@@ -3,8 +3,9 @@
 Where the work stands, so that any session can go on from here. Decisions belong in
 [DECISIONS.md](DECISIONS.md); this file is only about what is done, what is next and what is not known.
 
-**Now:** M4b is done and committed on top of `700d337` (2026-12-27). Before it: M0 (`d9ac70c`, `c9ee0a4`), M1 (`ea8b7d8`,
-`6f8e815`), M2 (`d56ae8c`, `dc577b3`), M3 (`b85bdde`) and M4a (`700d337`). **Next step:** M5, in a new session.
+**Now:** M5, the acceptance, is done on top of `7e0844b` (2026-12-27), and is committed. Before it: M0 (`d9ac70c`, `c9ee0a4`), M1 (`ea8b7d8`,
+`6f8e815`), M2 (`d56ae8c`, `dc577b3`), M3 (`b85bdde`), M4a (`700d337`) and M4b (`7e0844b`). No milestone is left. What a release still needs is in
+[Before a release](#before-a-release).
 
 ## Rules for every milestone
 
@@ -310,7 +311,7 @@ for example those that compilers write with `Object.defineProperty`, and those i
 
 ## M4b: done
 
-On top of `700d337`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
+On top of `700d337`, committed as `7e0844b`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
 **`INDEXER_VERSION` went from `"6"` to `"7"`,** only because of the fixes in `commonjs.ts` below: the next `index` parses every file once, and keeps the embeddings.
 
 | Check                                  | Windows 10                                                        | Linux (WSL2, Ubuntu 26.04)                                                                       |
@@ -354,7 +355,7 @@ compared with what is found in them: 4220 names, none that is not there at runti
 **Weak spots**
 
 - **Nobody else has seen the fixes after the second review.** They are small, and each has a test: the check every 5 s survives an error, an ordinary journal is played back again, names that differ in case for deleted files, the names of reftables.
-- **`serve` and `mcp` end if nobody reads their stderr** and they have something to log (`EPIPE`), since M3. `watch` does the same. A client that closes stderr after the start would lose the server. Not changed here, since it is no part of M4b.
+- **`serve` and `mcp` end if nobody reads their stderr** and they have something to log (`EPIPE`), since M3. `watch` does the same. Settled in M5.
 - git still parses the objects of a repository that is not trusted. A hole in git itself would be one here.
 - What is swapped between the check and git, or between the check and `watch`, is not noticed (as in ADR 6).
 - `diff` reads all source files each time. It does not know a new file before it is indexed, nor who imported a deleted file through an alias.
@@ -363,6 +364,72 @@ compared with what is found in them: 4220 names, none that is not there at runti
 
 **Not verified:** anything on macOS, where `watch` uses FSEvents; Ctrl+C in a real console of Windows; a real network share, or a drive that disappears; too few inotify watches; `watch` with the real embedding model;
 `diff` in a large repository (the time grows with the number of source files); the workflow, which has never run.
+
+## M5: done
+
+On top of `7e0844b`. The schema, the dependencies, the port, `MAX_RESOURCE_CHARS` and the deny list are as they were.
+**`INDEXER_VERSION` went from `"7"` to `"8"`,** because some imports in monorepos lead somewhere else now, see below: the next `index` parses every file once, and keeps the embeddings.
+
+| Check                                  | Windows 10                                             | Linux (WSL2, Ubuntu 26.04)                             |
+| -------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ |
+| `pnpm typecheck`, `pnpm lint`          | exit 0                                                 | exit 0                                                 |
+| Tests: core, cli, mcp, server, web     | 298 + 32 + 25 + 28 + 20 = 403 pass, 0 fail, 36 skipped | 299 + 46 + 30 + 34 + 20 = 429 pass, 0 fail, 10 skipped |
+| Skipped                                | as in M4b                                              | as in M4b                                              |
+| `pnpm test:package`: 6 tests           | pass                                                   | pass                                                   |
+| Browsers: 8 scenarios, 2 ways to serve | Chromium, Firefox and WebKit: 48 pass                  | not run: no browsers there                             |
+| Scenarios with the installed package   | 245 checks pass, and 6 monorepos                       | 240 checks pass, and 6 monorepos                       |
+
+The final run went strictly one after the other.
+
+**What was tried,** always with the package installed from its tarball, by a script outside of this repository:
+
+- **CLI:** every command and its help, exit codes, refused paths, `--db`, a path with a space and an umlaut, a reader that closes early; `repo-intel.json` with five kinds of mistakes; `diff` for the working tree, a branch, a deleted
+  and a new file, a linked working tree, and settings of git that would start a program; `watch` next to `serve`, with a mistake in the configuration, a renamed directory and `git stash`, compared with a new index; two `index` at once, and `index` during a reindex.
+- **HTTP:** every route says the same as the command line; errors, foreign `Host` and `Origin`, a taken port, the page and its files. **MCP:** all tools and resources in both protocols, over HTTP and stdio, also with `repo-intel` from `PATH`, which is a `.cmd` file on Windows, and with a language model service on `127.0.0.1`.
+- **On Windows only:** the real embedding model, also with `watch`; Ctrl+C in a real console (sent with `GenerateConsoleCtrlEvent`), which ended `index` with 130, and `watch` and `serve` with 0; the page with this repository, by hand. The last two were tried before the last changes in the resolver, the rest after them.
+- **Monorepos** of npm and pnpm, really installed (offline, without scripts), and of Yarn and Bun, whose links were made by hand, since neither is on this machine: the same targets after a clone, installed and built.
+- **`diff` in this repository:** 0.8 s for 189 files, also with `--base 700d337`, where it lists the same number of files as git (43). One run each.
+
+**What was found, and is closed**
+
+- **`EPIPE` of stderr** no longer ends `serve`, `mcp` and `watch` (ADR 22). A test for each of them failed before.
+- **An import could lead to the wrong file in a monorepo that is installed, but not built** (ADR 35). If `main` names a file in `dist` that is not there yet, the import led to an `index.js` or `index.d.ts` next to the `package.json`, not to `src`, and stayed there after the build
+  until some file was added or removed. What is found without an installation stays the same with one now.
+- **By the review:** with `"lib": "link:../fork"`, imports led to `lib` instead of `fork`; `index.cjs` that a package names was replaced by the `index.ts` next to it; `/api/health` and `/api/reindex` ignored unknown parameters; the message of `--offline` told users of the command line to "create the embedder".
+  The second round found three regressions in the first version of the fix: an installed root package, `publishConfig.directory` of pnpm, and a `node_modules` that is a link to the outside. All three have a test now.
+- **Docs:** the README says what happens if `stdout` or `stderr` is closed, that `.pnp.cjs` and `.yarn/` are indexed if they are committed, when the server answers 503 and 400 without a body, and that some MCP clients cannot start a `.cmd` file. All paths of its map exist. ADR 22, 35 and 37 are up to date.
+
+**Changed files:** `core/src/ast/{indexer,resolve,workspace}.ts`, `core/src/search/embedder.ts`, `cli/src/{output,run}.ts`, `server/src/app.ts`, the tests `core/test/{embed,workspace}`, `cli/test/programs`, `server/test/api` and
+`packaging/package.test.ts` (`watch`, `diff` and `repo-intel.json` in the installed package), `README.md`, ADR 22, 35 and 37, this file.
+
+**Compared with `7e0844b`:** 48 generated monorepos, not installed, installed, or installed and built, about 15,000 imports with the old and the new code. 264 lead to `src/index.ts` now instead of the `index` next to the `package.json`; all others are the same. This repository: 933 imports, no difference.
+
+**Weak spots**
+
+- **Nobody else has seen the fixes after the second review.** They are about 15 lines in `resolve.ts` and `workspace.ts`, with a test for each case. The comparison above was made after them.
+- With an installation, more is found than after a clone in a few cases (ADR 35), so two people can get different answers for those.
+- `watch` without a reader for stdout and stderr goes on until its next result, so for as long as nothing changes.
+- `commonjs.ts`, `modules.ts` and `symbols.ts` import each other, as `repo-intel cycles` says of this repository. It works, because nothing is called while they load.
+- What was listed in M4b still holds, apart from the `EPIPE`.
+
+## Before a release
+
+None of this has been checked. The first three need the owner.
+
+| What                                | State                                                                                                                               |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Name `repo-intelligence` on npm** | Not looked up. Then take `private` out of the manifest that `packaging/build.ts` writes, by hand, and publish `dist/npm`            |
+| **A GitHub remote and CI**          | The workflow has never run, and `actionlint` neither: `strace` and `playwright install --with-deps` on the runner, all of macOS     |
+| **A real language model**           | `explain_with_llm` was only tried with a service on `127.0.0.1`; a real one needs a key of the owner, and goes over HTTPS           |
+| macOS                               | Nothing at all: FSEvents in `watch`, signals, names that differ in case, links to a network path                                    |
+| Safari, released Firefox and Edge   | Tried were WebKit, Firefox and Chromium of Playwright, and the browser in the Claude app. A browser on Linux was not                |
+| A screen reader                     | Names and roles are there, but nobody has listened to the page. The graph is a canvas; the list next to it has the same files       |
+| Claude Code or an editor as client  | Tried with the client library of the MCP SDK, over stdio and HTTP                                                                   |
+| Yarn and Bun                        | Their links were made by hand; a real installation, and a real project with Plug'n'Play, were not tried                             |
+| Downloading the model               | Tried with the model in the cache. The installed package has not downloaded it itself                                               |
+| Large repositories                  | `diff` and `watch` in one with thousands of files, too few inotify watches, a real network share                                    |
+| A global installation               | `npm install` and `pnpm add` into a directory work. `--global` was not run, to leave the machine as it is                           |
+| `--version`                         | There is no such option; the version is in `/api/health` and in the answer of the MCP server. A wish of the review, not of the plan |
 
 ## What the planning phase found
 
@@ -387,7 +454,7 @@ out; the numbers are those of Checkpoint 0.
 | **M2** CI, browsers (done) | What was never run is run                                     | Signals pass on Linux; the page works in three browsers; the workflow is ready                                    |
 | **M3** One program (done)  | `repo-intel serve --ui` and `mcp`, installable                | The packed tarball works in an empty directory: index, search, serve, mcp                                         |
 | **M4** Features (done)     | `jsconfig`, CommonJS, k-hop, watch, git diff, configuration   | Each feature has tests and a run on a real repository                                                             |
-| **M5** Acceptance          | Everything together                                           | All scenarios (CLI, HTTP, MCP, browser) pass on Windows and Linux; what is not verified is listed for the release |
+| **M5** Acceptance (done)   | Everything together                                           | All scenarios (CLI, HTTP, MCP, browser) pass on Windows and Linux; what is not verified is listed for the release |
 
 ### M4: features
 
@@ -402,7 +469,7 @@ Two checkpoints, because a commit with six features cannot be reviewed.
   language model.
 - **Agents:** one fresh review for each checkpoint.
 
-### M5: acceptance
+### M5: acceptance (done)
 
 All scenarios on Windows and Linux, monorepos that are installed and built (npm, yarn, bun, pnpm, made by ourselves),
 a last pass over README and ADRs, the list of what is not verified. A fresh reviewer goes through README from the first
@@ -412,7 +479,7 @@ command on. No agents otherwise.
 
 | Item                 | Plan                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------ |
-| `INDEXER_VERSION`    | `"7"` since M4b                                                                            |
+| `INDEXER_VERSION`    | `"8"` since M5                                                                             |
 | Schema               | Stays at version 3. Nothing planned needs a column                                         |
 | Port                 | 4783 since M1 (ADR 36)                                                                     |
 | `MAX_FILE_BYTES`     | Stays at 2 MiB. No finding speaks against it, and the 60 s limit for a file is tuned to it |

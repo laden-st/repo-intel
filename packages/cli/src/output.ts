@@ -16,6 +16,16 @@ export function endWithReader(): void {
   });
 }
 
+/**
+ * Nobody has to read the log. A client may close it after the start, which must not end a server or an
+ * update, so what is written from then on is lost.
+ */
+export function goOnWithoutLog(): void {
+  process.stderr.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+  });
+}
+
 /** Writes the one JSON document of a command, after checking it against its contract. */
 export function writeJson<T>(schema: Schema<T>, value: T): void {
   // Escaped like this, a character is the same for whoever parses the JSON.

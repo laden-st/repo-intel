@@ -361,7 +361,7 @@ test("offline without a model fails at once, without network or library", async 
   const cacheDir = createTempDirectory(t);
   await assert.rejects(
     createTransformersEmbedder({ cacheDir, offline: true }),
-    /all-MiniLM-L6-v2 is not in .*Create the embedder once without "offline"/,
+    /all-MiniLM-L6-v2 is not in .*Run "repo-intel index" once without --offline/,
   );
   assert.equal(fetch.mock.callCount(), 0);
 });

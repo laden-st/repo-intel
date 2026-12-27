@@ -1,7 +1,7 @@
 // Imports between the packages of a monorepo, see ADR 35. Nothing is installed or built in these
 // repositories, unless a test says so.
 import assert from "node:assert/strict";
-import { symlinkSync } from "node:fs";
+import { rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -21,6 +21,7 @@ import {
 } from "../src/index.ts";
 import {
   createFakeEmbedder,
+  createLinks,
   createRepo,
   createTempDirectory,
   indexRepo,
@@ -394,6 +395,216 @@ test("leads from dist to the source, whatever its extension", (t) => {
   assert.equal(from("lib/missing"), EXTERNAL);
   assert.equal(from("lib"), EXTERNAL);
   assert.equal(from("lib/dist/a.js"), EXTERNAL);
+});
+
+/** How a package manager declares the packages, and where it puts its links to them. */
+const MANAGERS: Record<string, { declares: Record<string, string | Json>; modules?: string }> = {
+  npm: {
+    declares: { "package.json": { workspaces: ["packages/*"] } },
+    modules: "node_modules",
+  },
+  yarn: {
+    declares: { "package.json": { workspaces: { packages: ["packages/*"], nohoist: ["**/x"] } } },
+    modules: "node_modules",
+  },
+  "yarn with Plug'n'Play": {
+    declares: { "package.json": { workspaces: ["packages/*"] }, ".pnp.cjs": "module.exports = 1;" },
+  },
+  "bun with isolated installs": {
+    declares: { "package.json": { workspaces: { packages: ["packages/*"], catalog: {} } } },
+    modules: "packages/app/node_modules",
+  },
+  pnpm: {
+    declares: { "package.json": {}, "pnpm-workspace.yaml": PNPM },
+    modules: "packages/app/node_modules",
+  },
+};
+
+for (const [manager, { declares, modules }] of Object.entries(MANAGERS)) {
+  test(`installing and building a monorepo changes no import: ${manager}`, (t) => {
+    const files = {
+      ...declares,
+      "packages/config/package.json": { name: "@acme/config" },
+      "packages/config/base.json": { compilerOptions: { strict: true } },
+      "packages/main/package.json": { name: "main", main: "dist/index.js", types: "index.d.ts" },
+      "packages/main/src/index.ts": "",
+      // Of these, the resolver would take one as long as there is no `dist`.
+      "packages/main/index.d.ts": "",
+      "packages/main/index.js": "",
+      "packages/module/package.json": { name: "bundled", module: "./dist/index.js" },
+      "packages/module/src/index.ts": "",
+      "packages/module/index.js": "",
+      "packages/exports/package.json": {
+        name: "@acme/exports",
+        exports: {
+          ".": { import: "./dist/index.js", require: "./dist/index.cjs" },
+          "./*": "./dist/*.js",
+        },
+      },
+      "packages/exports/src/index.ts": "",
+      "packages/exports/src/sub/x.ts": "",
+      "packages/exports/index.ts": "",
+      "packages/app/package.json": { name: "app" },
+      "packages/app/tsconfig.json": {
+        extends: "@acme/config/base.json",
+        compilerOptions: { paths: { "~/*": ["./*"] } },
+      },
+      "packages/app/a.ts": "",
+    };
+    const texts = Object.entries(files).map(([path, content]) => [
+      path,
+      typeof content === "string" ? content : JSON.stringify(content),
+    ]);
+    const repo = createRepo(t, Object.fromEntries(texts));
+    const names = {
+      main: "packages/main/src/index.ts",
+      "main/index.js": "packages/main/index.js",
+      bundled: "packages/module/src/index.ts",
+      "@acme/exports": "packages/exports/src/index.ts",
+      "@acme/exports/sub/x": "packages/exports/src/sub/x.ts",
+      "@acme/config/base.json": "packages/config/base.json",
+      "~/a": "packages/app/a.ts",
+      react: EXTERNAL,
+    };
+    const assertSame = (when: string): void => {
+      const fromApp = importsFrom(repo);
+      const found = Object.keys(names).map((name) => [name, fromApp(name)]);
+      assert.deepEqual(Object.fromEntries(found), names, when);
+      assert.equal(fromApp("@acme/exports", "require"), names["@acme/exports"], when);
+    };
+
+    assertSame("after a clone");
+    if (modules) {
+      const packages = { main: "main", bundled: "module", "@acme/exports": "exports" };
+      const links = Object.entries({ ...packages, "@acme/config": "config" });
+      createLinks(
+        repo,
+        Object.fromEntries(links.map(([name, to]) => [`${modules}/${name}`, `packages/${to}`])),
+      );
+      writeRepoFile(repo, "node_modules/react/index.js", "");
+      assertSame("installed");
+    }
+    for (const name of ["main", "module", "exports"]) {
+      for (const file of ["index.js", "index.d.ts", "index.cjs", "sub/x.js"]) {
+        writeRepoFile(repo, `packages/${name}/dist/${file}`, "");
+      }
+    }
+    assertSame("installed and built");
+  });
+}
+
+test("an installed link to another package of the repository is what counts", (t) => {
+  const repo = createMonorepo(
+    t,
+    { main: "dist/index.js" },
+    {
+      "packages/lib/src/index.ts": "",
+      "packages/lib/src/missing.ts": "",
+      "packages/fork/package.json": { name: "fork", main: "dist/index.js" },
+      "packages/fork/src/index.ts": "",
+      "packages/fork/src/x.ts": "",
+      "unlisted/index.ts": "",
+    },
+  );
+  assert.equal(importsFrom(repo)("lib"), "packages/lib/src/index.ts");
+  // As with `"lib": "link:../fork"` and `"other": "workspace:fork@*"` in the `package.json` of the app.
+  createLinks(repo, {
+    "packages/app/node_modules/lib": "packages/fork",
+    "packages/app/node_modules/other": "packages/fork",
+  });
+  for (const name of ["lib", "other"]) {
+    const from = importsFrom(repo);
+    assert.equal(from(name), "packages/fork/src/index.ts", name);
+    assert.equal(from(`${name}/dist/x`), "packages/fork/src/x.ts", name);
+    assert.equal(from(`${name}/dist/missing`), EXTERNAL, name);
+  }
+
+  // What is no package of the workspace, and what is not even in the repository.
+  writeRepoFile(join(repo, ".."), "outside/index.ts", "");
+  for (const [target, expected] of [
+    ["unlisted", "unlisted/index.ts"],
+    ["../outside", EXTERNAL],
+  ] as const) {
+    const link = join(repo, "packages/app/node_modules/lib");
+    rmSync(link, { recursive: true });
+    symlinkSync(join(repo, target), link, "junction");
+    assert.equal(importsFrom(repo)("lib"), expected, target);
+  }
+});
+
+test("an installed link to the root or into a build means the package all the same", (t) => {
+  const repo = createMonorepo(
+    t,
+    { main: "index.js", publishConfig: { directory: "dist" } },
+    {
+      "package.json": { name: "root", main: "dist/index.js" },
+      "src/index.ts": "",
+      "index.js": "",
+      "packages/lib/package.json": { name: "lib", main: "dist/index.js" },
+      "packages/lib/src/index.ts": "",
+      "packages/lib/dist/package.json": { main: "index.js" },
+      "packages/lib/dist/index.js": "",
+      "packages/lib/build/index.js": "",
+      "example/package.json": { dependencies: { root: "link:.." } },
+      "example/a.ts": "",
+    },
+  );
+  const check = (when: string): void => {
+    for (const importer of ["packages/app/a.ts", "example/a.ts"]) {
+      assert.equal(importsFrom(repo, importer)("root"), "src/index.ts", `${importer} ${when}`);
+    }
+    assert.equal(importsFrom(repo)("lib"), "packages/lib/src/index.ts", when);
+  };
+  check("after a clone");
+  // pnpm links a package to `publishConfig.directory`.
+  createLinks(repo, {
+    "packages/app/node_modules/root": "",
+    "example/node_modules/root": "",
+    "packages/app/node_modules/lib": "packages/lib/dist",
+  });
+  check("installed");
+  const link = join(repo, "packages/app/node_modules/lib");
+  rmSync(link, { recursive: true });
+  symlinkSync(join(repo, "packages/lib/build"), link, "junction");
+  check("linked to another directory of the package");
+
+  // Like a second working tree that shares what is installed for the first one. Nobody looks into it.
+  rmSync(join(repo, "packages/app/node_modules"), { recursive: true });
+  writeRepoFile(join(repo, ".."), "outside/lib/index.js", "");
+  symlinkSync(join(repo, "../outside"), join(repo, "packages/app/node_modules"), "junction");
+  check("with node_modules elsewhere");
+});
+
+test("a file that is named as it is comes before one of another kind next to it", (t) => {
+  const repo = createMonorepo(
+    t,
+    {
+      exports: {
+        "./c": "./index.cjs",
+        "./m": "./index.mjs",
+        "./j": "./only.js",
+        "./compiled": "./index.js",
+      },
+    },
+    {
+      "packages/lib/index.ts": "",
+      "packages/lib/index.js": "",
+      "packages/lib/index.cjs": "",
+      "packages/lib/index.mjs": "",
+      "packages/lib/only.js": "",
+      "packages/lib/only.mts": "",
+    },
+  );
+  const assertNamed = (when: string): void => {
+    const from = importsFrom(repo);
+    assert.equal(from("lib/c", "require"), "packages/lib/index.cjs", when);
+    assert.equal(from("lib/m"), "packages/lib/index.mjs", when);
+    assert.equal(from("lib/j"), "packages/lib/only.js", when);
+    assert.equal(from("lib/compiled"), "packages/lib/index.ts", when);
+  };
+  assertNamed("after a clone");
+  createLinks(repo, { "node_modules/lib": "packages/lib" });
+  assertNamed("installed");
 });
 
 test("a package can import itself, the root and a package with a scope", (t) => {

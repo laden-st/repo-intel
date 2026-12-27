@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 
-import { buildIndex, CLI, copyFixture } from "../../core/test/helpers.ts";
+import {
+  buildIndex,
+  CLI,
+  copyFixture,
+  createRepo,
+  onCleanup,
+  writeCrashingFile,
+  writeRepoFile,
+} from "../../core/test/helpers.ts";
 import { waitUntil } from "../../core/test/processes.ts";
 import { parseCommandLine } from "../src/args.ts";
 import { inParallel, runCli } from "./helpers.ts";
@@ -58,6 +66,70 @@ test("nobody has to read what serve and mcp print", async (t) => {
     help.stderr.on("data", (chunk: Buffer) => (log += chunk.toString()));
     assert.deepEqual([...(await once(help, "close")), log], [0, null, ""], name);
   });
+});
+
+/** Starts a program, waits until it is ready, and closes its log, as a client may do. */
+async function startWithoutLog(t: TestContext, ready: RegExp, ...args: string[]) {
+  const child = spawn(process.execPath, [CLI, ...args]);
+  const closed = once(child, "close");
+  onCleanup(t, async () => {
+    child.kill("SIGKILL");
+    await closed;
+  });
+  const written = { stdout: "", stderr: "" };
+  for (const name of ["stdout", "stderr"] as const) {
+    child[name].setEncoding("utf8").on("data", (chunk: string) => (written[name] += chunk));
+  }
+  await waitUntil(`${args[0]} has started`, () => ready.test(written.stderr));
+  child.stderr.destroy();
+  return { child, closed, written };
+}
+
+test("serve goes on if its log is closed", async (t) => {
+  const repo = copyFixture(t);
+  buildIndex(repo);
+  const args = ["serve", "--repo", repo, "--port", "0", "--no-vectors"];
+  const { child, written } = await startWithoutLog(t, /connect to \S+\/mcp\n/, ...args);
+  const url = written.stdout.trim();
+  // The answer has no details, because they are in the log.
+  writeRepoFile(repo, "repo-intel.json", "{");
+  for (let i = 0; i < 3; i++) {
+    // oxlint-disable-next-line no-await-in-loop -- The second one shows that the first did no harm.
+    const { status } = await fetch(`${url}/api/reindex`, { method: "POST" });
+    assert.equal(status, 500);
+  }
+  assert.equal((await fetch(`${url}/api/health`)).status, 200);
+  assert.equal(child.exitCode, null);
+});
+
+test("mcp goes on if its log is closed, and still ends with its client", async (t) => {
+  const repo = copyFixture(t);
+  buildIndex(repo);
+  const args = ["mcp", "--repo", repo, "--no-vectors"];
+  const { child, closed, written } = await startWithoutLog(t, /over stdio\n/, ...args);
+  for (const id of [1, 2, 3]) {
+    child.stdin.write(`{ "no": "message" }\n{ "jsonrpc": "2.0", "id": ${id}, "method": "ping" }\n`);
+    // oxlint-disable-next-line no-await-in-loop -- As above.
+    await waitUntil(`answer ${id}`, () => written.stdout.split("\n").length === id + 1);
+  }
+  child.stdin.end();
+  assert.deepEqual(await closed, [0, null]);
+});
+
+test("watch goes on if its log is closed, and still ends with its reader", async (t) => {
+  const repo = createRepo(t, { "a.ts": "export {};\n" });
+  const args = ["watch", "--repo", repo, "--no-vectors"];
+  const { child, closed, written } = await startWithoutLog(t, /^Watching /m, ...args);
+  for (const name of ["b", "c"]) {
+    // Every such file is a line in the log, before the result.
+    writeCrashingFile(repo, `${name}.ts`);
+    const isListed = () => written.stdout.includes(`Not parsed: ${name}.ts: Parser crashed`);
+    // oxlint-disable-next-line no-await-in-loop -- As above.
+    await waitUntil(`${name}.ts is listed`, isListed);
+  }
+  child.stdout.destroy();
+  writeRepoFile(repo, "a.ts", "export const a = 1;\n");
+  assert.deepEqual(await closed, [0, null]);
 });
 
 /** Ends the program as soon as it loads something that only the two servers need. */
