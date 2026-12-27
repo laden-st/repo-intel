@@ -843,6 +843,9 @@
 - **On Linux,** `tree-watcher.ts` watches each directory by itself, without links and without what is ignored or cannot be read. Before every update it goes through all of them again and knows each by its inode and its time of birth, so that nothing is lost
   if a directory was replaced. With `recursive`, Node.js 26.15 does watch what a link leads to, wherever that is, and goes on with the old directory after such a replacement; both were seen in the first review. A test looks into
   `/proc/self/fdinfo` to see what is watched. Windows and macOS report a whole tree and do not follow links. Every 5 s, all systems check whether the repository is still the same directory.
+- **On macOS,** a write to a file can be reported as if the file were new: FSEvents can still say `Created`, and libuv makes a `rename` of that. So new content of a file like `README.md` can start an update, which finds nothing. CI has
+  shown it. It is not ignored, because a new `types.d.ts` that an import leads to looks the same, and so does a file in the place of a directory that was moved away. With a check for "is an ordinary file now", the index stayed wrong
+  in both cases. To tell them apart, `watch` would have to remember all files that are not indexed.
 - **Problems:** the first update has to succeed, as with `index`. Later ones are only logged, since the next change is another chance, for example while someone edits `repo-intel.json`. If the repository is gone, `watch` ends with 1,
   and `updateIndex()` does not bring it back as an empty one. If only the process that scans was ended, the scan is tried again.
 - **Why:** a rescan without changes takes about half a second, so there is no need to work out from single reports what has happened, which differs between systems and is never complete.

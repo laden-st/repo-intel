@@ -7,6 +7,8 @@ Where the work stands, so that any session can go on from here. Decisions belong
 and M5, the acceptance (`3758c2e`, 2026-12-27). After them came the order of imports (`bd0837d`), more lint rules (`aa7504e`, ADR 45), `--version` (`fe3f744`), and on top of that `oxlint` and `oxfmt`
 before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metadata of the package (ADR 38). What a release still needs is in [Before a release](#before-a-release).
 
+The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there, the last time for `7aa8be2`; see [What CI has shown](#what-ci-has-shown).
+
 ## Rules for every milestone
 
 - No `git commit`, `push`, `reset --hard` or `checkout --`. The owner allows each commit at a checkpoint.
@@ -414,15 +416,17 @@ The final run went strictly one after the other.
 
 ## Before a release
 
-Apart from what is said to be done, none of this has been checked. The first three need the owner.
+Apart from what is said to be done or to pass, none of this has been checked. The first two need the owner. The sections above say what was known at the end of each milestone, so
+what is "not verified" there can be settled here.
 
 | What                               | State                                                                                                                             |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | **`@laden-st/repo-intel` on npm**  | The name is chosen and was free on 2026-12-27, and the organization `laden-st` is there (ADR 38). Nothing is published, see below |
-| **A GitHub remote and CI**         | The workflow has never run, and `actionlint` neither: `strace` and `playwright install --with-deps` on the runner, all of macOS   |
 | **A real language model**          | `explain_with_llm` was only tried with a service on `127.0.0.1`; a real one needs a key of the owner, and goes over HTTPS         |
-| macOS                              | Nothing at all: FSEvents in `watch`, signals, names that differ in case, links to a network path                                  |
-| Safari, released Firefox and Edge  | Tried were WebKit, Firefox and Chromium of Playwright, and the browser in the Claude app. A browser on Linux was not              |
+| CI on GitHub                       | All of it passes, apart from one test of `watch` on macOS, see [below](#what-ci-has-shown). `actionlint` was never run            |
+| macOS                              | That test; `watch` for a long time or in a large repository; names that differ in case; links to a network path                   |
+| Firefox on Linux                   | `page.goto` hung in 2 of 24 scenarios with `serve --ui`, nobody knows why, see [below](#what-ci-has-shown)                        |
+| Safari, released Firefox and Edge  | Tried were WebKit, Firefox and Chromium of Playwright, and the browser in the Claude app; on Linux only the first three           |
 | A screen reader                    | Names and roles are there, but nobody has listened to the page. The graph is a canvas; the list next to it has the same files     |
 | Claude Code or an editor as client | Tried with the client library of the MCP SDK, over stdio and HTTP                                                                 |
 | Yarn and Bun                       | Their links were made by hand; a real installation, and a real project with Plug'n'Play, were not tried                           |
@@ -431,8 +435,30 @@ Apart from what is said to be done, none of this has been checked. The first thr
 | A global installation              | `npm install` and `pnpm add` into a directory work. `--global` was not run, to leave the machine as it is                         |
 | `--version`                        | Done in `fe3f744`: `repo-intel --version` or `-V`, instead of a command. `pnpm test:package` asks the installed package for it    |
 
-To publish the package: create the repository `github.com/laden-st/repo-intel`, which the manifest names (it answered 404 without a login on 2026-12-27); take "not published yet" out of `README.md` and
-`packaging/README.md`; then take `private` out of the manifest that `packaging/build.ts` writes, by hand, and publish `dist/npm`. Until then, `private: true` stays.
+To publish the package: take "not published yet" out of `README.md` and `packaging/README.md`; then take `private` out of the manifest that `packaging/build.ts` writes, by hand, and publish
+`dist/npm`. Until then, `private: true` stays. The repository that the manifest names is there.
+
+### What CI has shown
+
+The last run is [52153707075](https://github.com/laden-st/repo-intel/actions/runs/52153707075) of 2026-12-27, for `7aa8be2`, with Node.js 26.15.1. It failed because of one test on macOS.
+
+| Check                                   | Linux (Ubuntu 26.04)                                   | Windows (Server 2025)                                  | macOS 26 (arm64)                                           |
+| --------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------ | ---------------------------------------------------------- |
+| `pnpm typecheck`, `pnpm lint`           | exit 0                                                 | exit 0                                                 | exit 0                                                     |
+| Tests: core, cli, mcp, server, web      | 299 + 47 + 30 + 34 + 20 = 430 pass, 0 fail, 10 skipped | 298 + 33 + 25 + 28 + 20 = 404 pass, 0 fail, 36 skipped | 295 + 47 + 30 + 34 + 20 = 426 pass, **1 fail**, 13 skipped |
+| 25 tests with signals: cli, mcp, server | pass                                                   | skipped                                                | pass                                                       |
+| No look outside of the repository       | pass, with `strace`                                    | pass, with a pipe                                      | skipped                                                    |
+| `pnpm test:package`: 7 tests            | pass                                                   | pass                                                   | pass                                                       |
+| Browsers: 8 scenarios, 2 ways to serve  | Chromium, Firefox and WebKit: 48 pass                  | not a part of it                                       | not a part of it                                           |
+
+`pnpm audit` knows no vulnerability.
+
+- **`watch` on macOS:** "does not react to what makes no difference" saw one update too many, in both runs that have reached it. The system reported a write to `README.md` and `types.d.ts` as if both were new, which
+  costs an update that finds nothing. `tree-watcher.ts` stays as it is, because a file that is really new looks the same (ADR 44). For these two files the test now allows one update on macOS, and still none for
+  what is left out. **The changed test has not run on macOS yet.**
+- **Firefox on Linux:** in the run before, [52145374431](https://github.com/laden-st/repo-intel/actions/runs/52145374431), `page.goto` gave up after 15 s in both attempts, each time in another scenario with `serve --ui`.
+  The last run had no such failure, which makes 2 of 24. The cause is not known, and nothing was fixed. Both times the scenarios of Chromium still ran next to it. Those of Firefox with `vite preview` never hung, but they
+  always came after Chromium had finished, so this does not prove that `serve --ui` is the reason. If it happens again, `e2e/page.ts` prints what the browser and the server have seen.
 
 ## What the planning phase found
 
@@ -445,7 +471,7 @@ out; the numbers are those of Checkpoint 0.
    wrong `rootDir`, `tsc` wrote its output next to the sources, in spite of `--outDir`. It happened in this phase, and
    those 104 files were removed.
 3. More can be checked on this machine than assumed. Used in M2.
-4. **CI cannot run yet:** the repository has no remote, and `actionlint` is not installed.
+4. CI could not run, because the repository had no remote. Settled on 2026-12-27. `actionlint` is still not installed.
 5. There was no `LICENSE` file. Settled in M3.
 
 ## Milestones
@@ -503,7 +529,7 @@ command on. No agents otherwise.
 
 | Needed   | Question                       | Recommendation                                                                                       |
 | -------- | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| any time | Will there be a GitHub remote? | Without one, the workflow and macOS stay untested                                                    |
+| settled  | Will there be a GitHub remote? | Yes, a public one since 2026-12-27, see [What CI has shown](#what-ci-has-shown)                      |
 | any time | When is the package published? | The name is settled, see [Before a release](#before-a-release); `private` is taken out last, by hand |
 
 ## Open risks

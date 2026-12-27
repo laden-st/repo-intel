@@ -223,9 +223,10 @@ test("does not react to what makes no difference, least of all to itself", async
   const before = updates.length;
   assert.ok(before <= 3, `${before} updates for nothing:\n${events.list()}`);
 
-  events.note("(the files change)");
-  appendFileSync(join(repo, "README.md"), "text\n");
-  appendFileSync(join(repo, "types.d.ts"), "// comment\n");
+  const tooMany = (): string =>
+    `${updates.length - before} updates too many, after these events:\n${events.list()}`;
+
+  events.note("(files that are left out change)");
   writeRepoFile(repo, ".git/index", "x");
   writeRepoFile(repo, ".repo-intel/x.ts", "x");
   writeRepoFile(repo, "node_modules/y/index.js", SOURCE);
@@ -235,11 +236,17 @@ test("does not react to what makes no difference, least of all to itself", async
   writeRepoFile(repo, ".env", "SECRET=1\n");
   await rest();
   // Two directories are new, `.repo-intel` and `dist`, but both are never indexed.
-  assert.equal(
-    updates.length,
-    before,
-    `${updates.length - before} updates too many, after these events:\n${events.list()}`,
-  );
+  assert.equal(updates.length, before, tooMany());
+
+  // Of these it only matters that they exist.
+  events.note("(files that are not indexed change)");
+  appendFileSync(join(repo, "README.md"), "text\n");
+  appendFileSync(join(repo, "types.d.ts"), "// comment\n");
+  await rest();
+  // FSEvents can still say `Created` when a file is written to later, and libuv (`fsevents.c`) makes a `rename` of
+  // that. This is how a new file looks, so macOS may have one update that finds nothing.
+  if (process.platform === "darwin") assert.ok(updates.length <= before + 1, tooMany());
+  else assert.equal(updates.length, before, tooMany());
 
   // A name that only starts like that of the index is something else.
   writeRepoFile(repo, "tmp/index.ts", SOURCE);
