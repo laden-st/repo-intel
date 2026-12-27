@@ -92,7 +92,7 @@ absolute path.
 
 `serve` and `mcp` run until they are stopped and have options of their own. Every other command takes `--repo <path>` (default: the current directory), `--db <path>`, `--json` and `--help`. A
 `<path>` is relative to the repository, and one that leads out of it or to a secret is refused. An argument that
-starts with `-` goes last, after `--`: `search --limit 5 -- --repo`.
+starts with `-` goes last, after `--`: `search --limit 5 -- --repo`. Instead of a command, `--version` or `-V` prints the version.
 
 - **The index** is `<repo>/.repo-intel/index.db`, with a `.gitignore` next to it. It holds the source code of the
   repository. Only `index` and `watch` create it, and only these two and a reindex through `serve` change it; everything else

@@ -1,3 +1,5 @@
+import { VERSION } from "@repo-intel/core";
+
 import { getHelp, parseCommandLine, UsageError } from "./args.ts";
 import { runDiff } from "./commands/diff.ts";
 import { runIndex } from "./commands/index.ts";
@@ -22,6 +24,9 @@ export async function run(args: readonly string[]): Promise<number> {
     switch (commandLine.command) {
       case "help":
         writeText(getHelp(commandLine.topic));
+        return EXIT_OK;
+      case "version":
+        writeText(`repo-intel ${VERSION}`);
         return EXIT_OK;
       case "index":
         return await runIndex(commandLine);

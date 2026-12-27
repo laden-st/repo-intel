@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { VERSION } from "@repo-intel/core";
+
 import { getHelp, parseCommandLine, UsageError } from "../src/args.ts";
 import { inParallel, runCli } from "./helpers.ts";
 
@@ -149,5 +151,22 @@ test("every command has help, on stdout", async () => {
     const { code, stdout, stderr } = await runCli(...args);
     assert.deepEqual([code, stderr], [0, ""]);
     assert.match(stdout, /Usage: repo-intel/);
+  });
+});
+
+test("the version is one line on stdout, and no option of a command", async () => {
+  assert.match(getHelp(undefined), /\n {2}-V, --version /);
+  await inParallel(["--version", "-V"], async (flag) => {
+    assert.deepEqual(await runCli(flag), {
+      code: 0,
+      stdout: `repo-intel ${VERSION}\n`,
+      stderr: "",
+    });
+  });
+  const wrong = [["-v"], ["status", "--version"], ["serve", "--version"], ["mcp", "-V"]];
+  await inParallel(wrong, async (args) => {
+    const { code, stdout, stderr } = await runCli(...args);
+    assert.deepEqual([code, stdout], [2, ""], args.join(" "));
+    assert.match(stderr, /^error: Unknown (command: -v|option '(--version|-V)')/);
   });
 });

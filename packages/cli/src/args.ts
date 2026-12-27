@@ -78,7 +78,8 @@ export type CommandLine =
   | DiffCommand
   | QueryCommand
   | ProgramCommand
-  | { command: "help"; topic: CommandName | undefined };
+  | { command: "help"; topic: CommandName | undefined }
+  | { command: "version" };
 
 interface CommandSpec {
   summary: string;
@@ -221,6 +222,7 @@ export function parseCommandLine(args: readonly string[]): CommandLine {
     if (name === undefined) throw new UsageError("A command is needed");
     return { command: "help", topic: undefined };
   }
+  if (name === "--version" || name === "-V") return { command: "version" };
   if (isProgramName(name)) return { command: name, args: rest };
   if (!isCommandName(name)) throw new UsageError(`Unknown command: ${name}`);
 
@@ -305,6 +307,9 @@ ${list(programs)}
 
 Options of every other command:
 ${list(COMMON_HELP)}
+
+Instead of a command:
+  -V, --version         Show the version
 
 ${DASH_HELP}
 Paths are relative to the repository. Run "repo-intel <command> --help" for more options.
