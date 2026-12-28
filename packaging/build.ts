@@ -94,8 +94,6 @@ function createManifest() {
     repository: { type: "git", url: `git+${REPOSITORY}.git` },
     author: "Aliaksandr Tseliuk",
     license: "MIT",
-    // To publish it, someone has to take this out on purpose.
-    private: true,
     // Without this, npm takes a package with a scope for a private one.
     publishConfig: { access: "public" },
     type: "module",

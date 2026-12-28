@@ -11,11 +11,12 @@ cycles, and what a change can affect.
 
 Needs Node.js 26.15.1 or newer, and about 500 MB for its dependencies.
 
-It is not published on npm yet, so it is installed from its `.tgz`. Once it is, `@laden-st/repo-intel` takes the place of the path:
-
 ```sh
-npm install --global --ignore-scripts <path to the .tgz>
+npm install --global --ignore-scripts @laden-st/repo-intel
 ```
+
+Without `--global`, or with `pnpm add --ignore-scripts @laden-st/repo-intel`, it goes into a project. Run it there with
+`npx repo-intel` (npm) or `pnpm exec repo-intel` (pnpm).
 
 - **`--ignore-scripts`**, with npm as well as with pnpm: two dependencies have scripts that are not needed, and on Linux one of
   them would download libraries for graphics cards.

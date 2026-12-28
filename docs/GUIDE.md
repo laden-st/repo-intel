@@ -59,15 +59,20 @@ The same index can be used in four ways: on the [command line](#6-command-line-r
 
 ### What has not been tested
 
-The automated tests run on Linux, Windows and macOS. These things have not been tried, so this guide does not promise them:
+The automated tests run on Linux, Windows and macOS. What is listed here was not tried at all, or only as far as it says. The trials by hand were made in December 2026 on Windows 10:
 
-- **An MCP client in daily use.** The server was tested with the client library of the MCP SDK, over stdio and HTTP. Claude Code 2.1.233 could connect to it: `claude mcp list` said
-  `Connected`. Nobody has worked with the tools in a session of Claude Code, Claude Desktop, VS Code or another editor yet.
-- **A real language model.** `explain_with_llm` was only tried with a test service on `127.0.0.1`.
-- **`npm install --global`.** Installations into a directory were tried, with npm and with pnpm.
-- **The download of the model by the installed package.** It was tried with the model in the cache already.
-- **Real projects with Yarn or Bun.** Their directory layouts were made by hand for the tests.
-- **Repositories with thousands of files** with `diff` and `watch`, and running out of inotify watches on Linux.
+- **An MCP client in daily use.** Claude Code 2.1.233 called the five tools that need no language model and read `repo-intel://status`, over stdio, in one run of `claude -p` on a small project. All
+  answers were right. Not tried: working with it for longer, whether an assistant chooses the right tool by itself, tool calls over HTTP from Claude Code, and Claude Desktop, VS Code or another editor.
+- **Other language models than one of DeepSeek.** `explain_with_llm` was called once with `deepseek-flash`, and [it worked](#13-answers-of-a-language-model-explain_with_llm). Not tried: other
+  services, errors of a real service, long answers, and a call from Claude Code.
+- **A global installation on Linux and macOS.** `npm install --global --ignore-scripts` was tried on Windows with npm 11.21.3, and installations into a directory with npm and with pnpm, always from a built
+  `.tgz`. Not tried: a global installation with pnpm, and any installation from the npm registry.
+- **The download of the model on Linux and macOS** by the installed package. On Windows it loaded 5 files, 23.69 MB, into an empty cache; with indexing 23 files, that took 30 seconds. Not tried: a proxy, and a
+  connection that breaks off.
+- **Real projects with Yarn Plug'n'Play, and Bun.** Small monorepos were made for the test and installed with the real Yarn 1, 2 and 4, with Plug'n'Play and so without `node_modules`. Imports between their packages led to the
+  sources. The layouts of Bun, and of Yarn with `node_modules`, were only made by hand.
+- **Real projects with thousands of files.** In a real one with 545 files, in TypeScript and React, `deps` and `impact` agreed with TypeScript 4.8.4 for all of them, apart from imports of
+  `.svg` files, which TypeScript does not resolve. `diff` and `watch` were also tried with 3000 generated files. Not tried: running out of inotify watches on Linux.
 - **Network shares.**
 - **Safari and the released versions of Firefox and Edge.** The page was tested in Chromium, Firefox and WebKit as Playwright ships them.
 - **A screen reader.** The page has names and roles for it, but nobody has listened to it.
@@ -84,31 +89,15 @@ The automated tests run on Linux, Windows and macOS. These things have not been 
 - **git** only for the command `diff`.
 - **pnpm 11** only to build the package from the repository.
 
-### Status: not published yet
+### Install the package
 
-`@laden-st/repo-intel` is not on npm yet, so `npm install @laden-st/repo-intel` cannot find it. Until then there are two ways: build the package and install the file, or run the
-program from a checkout.
-
-### Build and install the package
-
-In a checkout of the repository:
+Globally or in a project, with one of these:
 
 ```sh
-pnpm install
-pnpm build
-cd dist/npm
-pnpm pack
+npm install --global --ignore-scripts @laden-st/repo-intel     # for all projects, then: repo-intel --version
+npm install --ignore-scripts @laden-st/repo-intel              # in a project, then: npx repo-intel --version
+pnpm add --ignore-scripts @laden-st/repo-intel                 # in a project, then: pnpm exec repo-intel --version
 ```
-
-This makes `laden-st-repo-intel-0.1.0.tgz` in `dist/npm`. Install it for a project or globally. `<tgz>` is the path of this file:
-
-```sh
-npm install --ignore-scripts <tgz>              # in a project, then: npx repo-intel --version
-pnpm add --ignore-scripts <tgz>                 # in a project, then: pnpm exec repo-intel --version
-npm install --global --ignore-scripts <tgz>     # for all projects, then: repo-intel --version
-```
-
-Once the package is published, `@laden-st/repo-intel` takes the place of `<tgz>`.
 
 The check has to print this:
 
@@ -152,6 +141,19 @@ Ways around it:
   ```sh
   node <directory>/node_modules/@laden-st/repo-intel/lib/cli/src/index.js --version
   ```
+
+### Build the package from source
+
+In a checkout of the repository, with pnpm 11:
+
+```sh
+pnpm install
+pnpm build
+cd dist/npm
+pnpm pack
+```
+
+This makes `laden-st-repo-intel-0.1.0.tgz` in `dist/npm`. In the [commands above](#install-the-package), the path of this file takes the place of `@laden-st/repo-intel`.
 
 ### Run it from a checkout
 
@@ -505,10 +507,11 @@ If the file has a mistake, the scan fails and the index stays as it was. Going o
 
 `watch` treats a mistake differently: it ends only if it is there from the start. Later it says `The index was not updated: …`, and tries again after the next change.
 
-**Yarn Plug'n'Play:** a repository that commits `.pnp.cjs` and `.yarn/` has generated code in them. Leave it out:
+**Yarn:** a repository that commits the files of Plug'n'Play has generated code in it: `.pnp.cjs` and sometimes `.pnp.loader.mjs` from Yarn 4, `.pnp.js` from Yarn 1 and 2. In the index, it can push your own code
+down in the search results. `.yarn/` can hold code of others even without Plug'n'Play, such as `.yarn/sdks` for editors. Leave out both:
 
 ```json
-{ "exclude": [".pnp.cjs", ".pnp.loader.mjs", ".yarn/"] }
+{ "exclude": [".pnp.*", ".yarn/"] }
 ```
 
 ## 6. Command line reference
@@ -1356,7 +1359,8 @@ The examples below use `/home/me/shop` as the repository. Write paths of Windows
 
 ### Windows
 
-On Windows, npm installs `repo-intel` as a `.cmd` file, and not every client can start one. Name Node.js and the program file instead:
+On Windows, npm installs `repo-intel` as a `.cmd` file, and not every client can start one. Claude Code 2.1.233 can: `"command": "repo-intel"` works there if `repo-intel` and Node.js 26.15.1 or newer are in
+the `PATH` that it was started with. For other clients, or if that is not so, name Node.js and the program file instead:
 
 ```json
 {
@@ -1375,8 +1379,9 @@ This also avoids the [conflict with other packages](#another-package-with-the-sa
 
 ### Claude Code
 
-> **How far this was tried:** with Claude Code 2.1.233 on Windows, `claude mcp list` said `Connected` for the server over stdio, started with `node`, and for the one over HTTP. That only checks the connection. **Nobody has used the tools in a
-> session of Claude Code yet.**
+> **How far this was tried:** with Claude Code 2.1.233 on Windows 10, in one run of `claude -p` over stdio with `"command": "repo-intel"`. It called the five tools that need no language model and read
+> `repo-intel://status`, in 8.2 seconds and without a refused permission, and all answers were right. Over HTTP, only the connection was checked, with `claude mcp list`. **Not tried:** daily work in a session, whether
+> Claude Code chooses the right tool by itself, and tool calls over HTTP.
 
 For yourself, in the current project:
 
@@ -1384,7 +1389,7 @@ For yourself, in the current project:
 claude mcp add --transport stdio repo-intel -- repo-intel mcp --repo /home/me/shop
 ```
 
-Everything after `--` is the command that Claude Code starts. On Windows, or from a checkout:
+Everything after `--` is the command that Claude Code starts. If it does not find `repo-intel` or the right Node.js, or from a checkout, name the program file:
 
 ```sh
 claude mcp add --transport stdio repo-intel -- node C:/tools/repo-intel/node_modules/@laden-st/repo-intel/lib/cli/src/index.js mcp --repo C:/work/shop
@@ -1439,7 +1444,7 @@ dependents can reach.
 
 ### VS Code
 
-> **Not tried.** This follows the [reference of VS Code](https://code.visualstudio.com/docs/copilot/reference/mcp-configuration) as of December 2026. The format has changed before, so look at the documentation of your version.
+> **Not tried.** This follows the [reference of VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) as of December 2026. The format has changed before, so look at the documentation of your version.
 
 The current format has `mcpServers` at the top, like the examples above:
 
@@ -1525,7 +1530,10 @@ trust.
 
 This tool is off until you turn it on. It lets a language model of your choice answer a question from the code that a search finds. An assistant that reads the code itself does not need it.
 
-> **It sends code of your repository to the service that you configure.** It was tried only with a test service on `127.0.0.1`, never with a real one.
+> **It sends code of your repository to the service that you configure.**
+>
+> **How far this was tried:** once with a real service, DeepSeek, with the address `https://api.deepseek.com` and the model `deepseek-flash`. The answer came after 2.0 seconds, with two verified citations and none rejected,
+> and the key was neither in the answer nor in the log. Everything else was tried with a test service on `127.0.0.1`. **Not tried:** other services, errors of a real one, long answers, and a call from Claude Code.
 
 ### Turning it on
 
@@ -1692,7 +1700,6 @@ repo-intel status          # what the index has, and what is broken
 
 | Message or symptom                                                                | Cause                                                                                          | What to do                                                                                |
 | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| npm cannot find `@laden-st/repo-intel` (404)                                      | It is not published yet                                                                        | [Build it](#build-and-install-the-package)                                                |
 | `[ERR_PNPM_IGNORED_BUILDS] Ignored build scripts: onnxruntime-node…, protobufjs…` | pnpm reports scripts that it has not run                                                       | Install again with `--ignore-scripts`                                                     |
 | `repo-intel` does something else, or knows other commands                         | [Another package](#another-package-with-the-same-command) has installed a command of this name | `npx repo-intel` or `pnpm exec repo-intel` in a project, or `node …/lib/cli/src/index.js` |
 | Windows: `npx repo-intel` says `Cannot find module …\lib\cli\src\index.js`        | The package was installed with pnpm                                                            | `pnpm exec repo-intel`                                                                    |
@@ -1796,13 +1803,13 @@ If none of this helps, open an [issue](https://github.com/laden-st/repo-intel/is
 
 ## 16. Updating, rebuilding and removing
 
-### After an update of `repo-intel`
-
-Until it is published, an update means to [build and install it again](#build-and-install-the-package) from a newer checkout. Then:
+### Updating `repo-intel`
 
 1. Stop `watch` and `serve`, and quit MCP clients that have started `repo-intel mcp`.
-2. Run `repo-intel index` in each repository. It migrates the index if necessary, and parses every file once if the version of the indexer has changed. Embeddings of code that comes out the same are kept.
-3. Start the others again.
+2. Install the new version, in the way that you have chosen before: `npm install --global --ignore-scripts @laden-st/repo-intel@latest`, in a project the same without `--global`, or
+   `pnpm add --ignore-scripts @laden-st/repo-intel@latest`. If you have built the package yourself, [build and install it again](#build-the-package-from-source) from a newer checkout.
+3. Run `repo-intel index` in each repository. It migrates the index if necessary, and parses every file once if the version of the indexer has changed. Embeddings of code that comes out the same are kept.
+4. Start the others again.
 
 ### Making the index again
 

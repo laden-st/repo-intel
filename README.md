@@ -10,8 +10,6 @@ command line, for MCP clients, over HTTP and in the browser.
 
 **Full User Guide:** [docs/GUIDE.md](docs/GUIDE.md) (English) | [docs/GUIDE.ru.md](docs/GUIDE.ru.md) (Русский)
 
-> **Not published yet.** Version 0.1.0 is not on npm. Until it is, install it from a `.tgz` that you [build yourself](#installation).
-
 ## What it does
 
 - **Search** by words, by parts of identifiers (`user name` finds `getUserName`) and, with a small local model, by meaning.
@@ -25,22 +23,26 @@ command line, for MCP clients, over HTTP and in the browser.
 
 ## Installation
 
-Needs Node.js 26.15.1 or newer and about 500 MB, most of it for the runtime of the embedding model. Until the package is published, build it
-from this repository, which also needs pnpm 11:
+Needs Node.js 26.15.1 or newer and about 500 MB, most of it for the runtime of the embedding model.
 
 ```sh
-pnpm install
-pnpm build
-cd dist/npm && pnpm pack                                        # laden-st-repo-intel-0.1.0.tgz
-npm install --global --ignore-scripts <path to the .tgz>        # then: repo-intel --help
+npm install --global --ignore-scripts @laden-st/repo-intel      # then: repo-intel --help
 ```
 
-Once it is published, `@laden-st/repo-intel` takes the place of the path.
+Or in a project, with one of these:
+
+```sh
+npm install --ignore-scripts @laden-st/repo-intel               # then: npx repo-intel --help
+pnpm add --ignore-scripts @laden-st/repo-intel                  # then: pnpm exec repo-intel --help
+```
 
 - **`--ignore-scripts`:** two dependencies have install scripts that are not needed. On Linux, one of them would download libraries for
   graphics cards, and pnpm reports both as an error.
 - **The name of the command:** `@metaframelabs/repo-intelligence` and `@ekaone/repo-intel` are other projects, but they install a command `repo-intel` too. Only
-  one of the three can be installed globally. Next to one of them, install this package in a project and run it there with `npx repo-intel` (npm) or `pnpm exec repo-intel` (pnpm).
+  one of the three can be installed globally. Next to one of them, install this package in a project.
+- **`npx` or `pnpm exec`:** use the one that belongs to the installation. On Windows, `npx repo-intel` fails where pnpm installed the package.
+- **From source:** with pnpm 11, run `pnpm install` and `pnpm build` in this repository, then `pnpm pack` in `dist/npm`. It makes
+  `laden-st-repo-intel-0.1.0.tgz`, whose path takes the place of `@laden-st/repo-intel` above.
 
 ## Quick start
 
@@ -279,6 +281,7 @@ pnpm --filter @repo-intel/web dev                               # the page, on h
 | `packaging/README.md`                     | The README of the package                                                                                |
 | `LICENSE`                                 | MIT. The licenses of what is in the page are in `THIRD_PARTY_NOTICES` of the package                     |
 | `.github/workflows/ci.yml`                | Checks on three systems, the package, the browser tests and `pnpm audit`                                 |
+| `CHANGELOG.md`                            | What a release brings, and its known limitations                                                         |
 | `docs/GUIDE.md`, `docs/GUIDE.ru.md`       | The user guide, in English and in Russian                                                                |
 | `docs/DECISIONS.md`                       | Architecture decision records                                                                            |
 | `docs/PROGRESS.md`                        | What is done, what comes next, and what has not been checked                                             |

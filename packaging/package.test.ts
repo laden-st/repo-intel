@@ -192,6 +192,7 @@ test("mcp answers over stdin and stdout", LIMIT, async (t) => {
 test("the build says what is missing instead of making half a package", () => {
   assert.equal(existsSync(join(BUILT, "lib/web/dist/licenses.json")), false);
   const manifest = JSON.parse(readFileSync(join(BUILT, "package.json"), "utf8"));
-  assert.equal(manifest.private, true, "nobody publishes it by mistake");
+  assert.equal("private" in manifest, false, "npm refuses to publish a private package");
+  assert.deepEqual(manifest.publishConfig, { access: "public" });
   for (const version of Object.values(manifest.dependencies)) assert.match(String(version), /^\d/);
 });

@@ -711,7 +711,8 @@
   with a license that nobody has looked at.
 - **Why:** nobody wants the core without the program so far, and five packages would have to be published in step. `tsc` is
   there already, and stack traces stay readable. Without an explicit `rootDir` it wrote next to the sources.
-- **`private: true`** stays in the manifest until the release, so that nobody publishes by mistake. `pnpm pack` does not mind.
+- **`private: true`** was in this manifest so that nobody published by mistake. It was taken out on 2026-12-28 to prepare the release of 0.1.0; `publishConfig.access: "public"` stays.
+  The manifests at the root and in `packages/*` keep `private: true`, since none of them is meant for npm.
 - **Rejected alternatives:** a bundler for the code of Node.js, which would have to leave out three native libraries and
   `child.ts`; the root as the package, with a second list of all dependencies; `bundledDependencies`, which would put packages into
   `node_modules` of the package.
