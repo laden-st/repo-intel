@@ -7,7 +7,9 @@ Where the work stands, so that any session can go on from here. Decisions belong
 and M5, the acceptance (`3758c2e`, 2026-12-27). After them came the order of imports (`bd0837d`), more lint rules (`aa7504e`, ADR 45), `--version` (`fe3f744`), and on top of that `oxlint` and `oxfmt`
 before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metadata of the package (ADR 38). What a release still needs is in [Before a release](#before-a-release).
 
-The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there, the last time for `db5ddb3`; see [What CI has shown](#what-ci-has-shown).
+The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there. The last run, for `75d7c79`, is the first one in which everything passed; see [What CI has shown](#what-ci-has-shown).
+
+**In work:** the documentation for 0.1.0 is written; its commit and push are left. `README.md` is a short overview now, with the parts for developers. `docs/GUIDE.md` is the user guide in English and has the details that were in `README.md`. `docs/GUIDE.ru.md` is the same guide in Russian, section by section, so a change in one belongs in the other too.
 
 ## Rules for every milestone
 
@@ -419,41 +421,44 @@ The final run went strictly one after the other.
 Apart from what is said to be done or to pass, none of this has been checked. The first two need the owner. The sections above say what was known at the end of each milestone, so
 what is "not verified" there can be settled here.
 
-| What                               | State                                                                                                                             |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| **`@laden-st/repo-intel` on npm**  | The name is chosen and was free on 2026-12-27, and the organization `laden-st` is there (ADR 38). Nothing is published, see below |
-| **A real language model**          | `explain_with_llm` was only tried with a service on `127.0.0.1`; a real one needs a key of the owner, and goes over HTTPS         |
-| CI on GitHub                       | Two tests failed on Windows; they are changed, but not run there yet, see [below](#what-ci-has-shown). `actionlint` was never run |
-| macOS                              | Its tests pass in CI. Open: `watch` for long or in a large repository; names that differ in case; links to a network path         |
-| Firefox on Linux                   | `page.goto` hung in 2 of 32 scenarios with `serve --ui`, nobody knows why, see [below](#what-ci-has-shown)                        |
-| Safari, released Firefox and Edge  | Tried were WebKit, Firefox and Chromium of Playwright, and the browser in the Claude app; on Linux only the first three           |
-| A screen reader                    | Names and roles are there, but nobody has listened to the page. The graph is a canvas; the list next to it has the same files     |
-| Claude Code or an editor as client | Tried with the client library of the MCP SDK, over stdio and HTTP                                                                 |
-| Yarn and Bun                       | Their links were made by hand; a real installation, and a real project with Plug'n'Play, were not tried                           |
-| Downloading the model              | Tried with the model in the cache. The installed package has not downloaded it itself                                             |
-| Large repositories                 | `diff` and `watch` in one with thousands of files, too few inotify watches, a real network share                                  |
-| A global installation              | `npm install` and `pnpm add` into a directory work. `--global` was not run, to leave the machine as it is                         |
-| `--version`                        | Done in `fe3f744`: `repo-intel --version` or `-V`, instead of a command. `pnpm test:package` asks the installed package for it    |
+| What                               | State                                                                                                                                                                                                      |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`@laden-st/repo-intel` on npm**  | The name is chosen and was free on 2026-12-27, and the organization `laden-st` is there (ADR 38). Nothing is published, see below                                                                          |
+| **A real language model**          | `explain_with_llm` was only tried with a service on `127.0.0.1`; a real one needs a key of the owner, and goes over HTTPS                                                                                  |
+| **The documentation**              | Written: `README.md`, `packaging/README.md`, `docs/GUIDE.md` and `docs/GUIDE.ru.md`. The commit and the push remain. The README of the package links to the guides on `main`, so the push comes before npm |
+| CI on GitHub                       | All five checks pass, see [below](#what-ci-has-shown). One test of `watch` can still fail on a busy machine. `actionlint` was never run                                                                    |
+| Reports of vulnerabilities         | Private vulnerability reporting is on since 2026-12-28, and `README.md` links to the form. There is no `SECURITY.md`. Nobody has sent a report to try it                                                   |
+| macOS                              | Its tests pass in CI. Open: `watch` for long or in a large repository; names that differ in case; links to a network path                                                                                  |
+| Firefox on Linux                   | `page.goto` hung in 2 of 40 scenarios with `serve --ui`, nobody knows why, see [below](#what-ci-has-shown)                                                                                                 |
+| Safari, released Firefox and Edge  | Tried were WebKit, Firefox and Chromium of Playwright, and the browser in the Claude app; on Linux only the first three                                                                                    |
+| A screen reader                    | Names and roles are there, but nobody has listened to the page. The graph is a canvas; the list next to it has the same files                                                                              |
+| Claude Code or an editor as client | Tried with the client library of the MCP SDK, over stdio and HTTP. Claude Code 2.1.233 connects (`claude mcp list`), but nobody has used the tools in a session                                            |
+| Yarn and Bun                       | Their links were made by hand; a real installation, and a real project with Plug'n'Play, were not tried                                                                                                    |
+| Downloading the model              | Tried with the model in the cache. The installed package has not downloaded it itself                                                                                                                      |
+| Large repositories                 | `diff` and `watch` in one with thousands of files, too few inotify watches, a real network share                                                                                                           |
+| A global installation              | `npm install` and `pnpm add` into a directory work. `--global` was not run, to leave the machine as it is                                                                                                  |
+| `--version`                        | Done in `fe3f744`: `repo-intel --version` or `-V`, instead of a command. `pnpm test:package` asks the installed package for it                                                                             |
 
 To publish the package: take "not published yet" out of `README.md` and `packaging/README.md`; then take `private` out of the manifest that `packaging/build.ts` writes, by hand, and publish
 `dist/npm`. Until then, `private: true` stays. The repository that the manifest names is there.
 
 ### What CI has shown
 
-The last run is [52159481907](https://github.com/laden-st/repo-intel/actions/runs/52159481907) of 2026-12-27, for `db5ddb3`, with Node.js 26.15.1. It failed because of two tests on Windows. macOS passed for the first time.
+The last run is [52254218460](https://github.com/laden-st/repo-intel/actions/runs/52254218460) of 2026-12-28, for `75d7c79`, with Node.js 26.15.1. It is the first one that is green: all five checks passed at the first attempt.
 
-| Check                                   | Linux (Ubuntu 26.04)                                   | Windows (Server 2025)                                      | macOS 26 (arm64)                                       |
-| --------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------------- | ------------------------------------------------------ |
-| `pnpm typecheck`, `pnpm lint`           | exit 0                                                 | exit 0                                                     | exit 0                                                 |
-| Tests: core, cli, mcp, server, web      | 299 + 47 + 30 + 34 + 20 = 430 pass, 0 fail, 10 skipped | 296 + 33 + 25 + 28 + 20 = 402 pass, **2 fail**, 36 skipped | 296 + 47 + 30 + 34 + 20 = 427 pass, 0 fail, 13 skipped |
-| 25 tests with signals: cli, mcp, server | pass                                                   | skipped                                                    | pass                                                   |
-| No look outside of the repository       | pass, with `strace`                                    | pass, with a pipe                                          | skipped                                                |
-| `pnpm test:package`: 7 tests            | pass                                                   | pass                                                       | pass                                                   |
-| Browsers: 8 scenarios, 2 ways to serve  | Chromium, Firefox and WebKit: 48 pass                  | not a part of it                                           | not a part of it                                       |
+| Check                                                              | Linux (Ubuntu 26.04)                                   | Windows (Server 2025)                                  | macOS 26 (arm64)                                       |
+| ------------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------ |
+| `pnpm typecheck`, `pnpm lint`                                      | exit 0                                                 | exit 0                                                 | exit 0                                                 |
+| Tests: core, cli, mcp, server, web                                 | 299 + 47 + 30 + 34 + 20 = 430 pass, 0 fail, 10 skipped | 298 + 33 + 25 + 28 + 20 = 404 pass, 0 fail, 36 skipped | 296 + 47 + 30 + 34 + 20 = 427 pass, 0 fail, 13 skipped |
+| 26 tests with signals: 14 in cli, 5 in mcp, 6 in server, 1 in core | pass                                                   | skipped                                                | pass                                                   |
+| No look outside of the repository                                  | pass, with `strace`                                    | pass, with a pipe                                      | skipped                                                |
+| `pnpm test:package`: 7 tests                                       | pass                                                   | pass                                                   | pass                                                   |
+| Browsers: 8 scenarios, 2 ways to serve                             | Chromium, Firefox and WebKit: 48 pass                  | not a part of it                                       | not a part of it                                       |
 
-`pnpm audit` knows no vulnerability. The cache of pnpm was saved on macOS for the first time, so the next run should find it there.
+`pnpm audit` knows no vulnerability. The cache of pnpm was found on all three systems, on macOS for the first time.
 
-- **Two races on Windows, both in the tests and older than `db5ddb3`.** They did not show in the two runs before. Nothing in `src` was changed for them. **The changed tests have not run in CI yet.**
+- **Two races on Windows, both in the tests and older than `db5ddb3`.** They failed the run for `db5ddb3` and did not show in the two before. Nothing in `src` was changed for them. Since `75d7c79` the tests are
+  changed, and both passed in CI: on Windows `watch.test.ts` has 12 pass, 0 fail, 3 skipped, and `resolve.test.ts` 37 pass, 0 fail, 1 skipped. One green run does not prove much, since the old tests passed there in two of three runs, too.
   - `watch.test.ts`, "does not react to what makes no difference": `-shm` and `-wal` were left next to the index. The test itself makes them if it reads the index when the update is over, since a read-only connection does not
     remove them. Now it waits for the result of the update, stops, looks at the directory, and only then reads the index. With a reader that was made slow, the old test failed here just like in CI, and the new one passes.
   - `resolve.test.ts`, "a change in tsconfig.json, or in a file it extends": two quick writes of the same length to `config/base.json`, and the import still led to the first target. Of such a file only the stat data counts (ADR 12), and
@@ -461,9 +466,9 @@ The last run is [52159481907](https://github.com/laden-st/repo-intel/actions/run
 - **Not fixed, seen once here on a busy machine and never in CI:** the same test of `watch` can fail with "1 updates too many". `rest()` in `watch.test.ts` takes 1.2 s without a result for the end, but an update can take longer.
 - **`watch` on macOS:** "does not react to what makes no difference" saw one update too many, in both runs that reached it before `db5ddb3`. The system reported a write to `README.md` and `types.d.ts` as if both were new, which
   costs an update that finds nothing. `tree-watcher.ts` stays as it is, because a file that is really new looks the same (ADR 44). For these two files the test now allows one update on macOS, and still none for
-  what is left out. So changed, it passed there in the last run, as did the other 14 tests of `watch.test.ts`.
-- **Firefox on Linux:** in the first of the three runs, [52145374431](https://github.com/laden-st/repo-intel/actions/runs/52145374431), `page.goto` gave up after 15 s in both attempts, each time in another scenario with `serve --ui`.
-  The two runs since had no such failure, which makes 2 of 32. The cause is not known, and nothing was fixed. Both times the scenarios of Chromium still ran next to it. Those of Firefox with `vite preview` never hung, but they
+  what is left out. So changed, it passed there in both runs since, as did the other 14 tests of `watch.test.ts`. On Linux all 15 pass as well.
+- **Firefox on Linux:** in the first of the four runs, [52145374431](https://github.com/laden-st/repo-intel/actions/runs/52145374431), `page.goto` gave up after 15 s in both attempts, each time in another scenario with `serve --ui`.
+  The three runs since had no such failure, which makes 2 of 40. The cause is not known, and nothing was fixed. Both times the scenarios of Chromium still ran next to it. Those of Firefox with `vite preview` never hung, but they
   always came after Chromium had finished, so this does not prove that `serve --ui` is the reason. If it happens again, `e2e/page.ts` prints what the browser and the server have seen.
 
 ## What the planning phase found

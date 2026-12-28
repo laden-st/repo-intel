@@ -1,23 +1,131 @@
 # repo-intel
 
-Local, offline-first index of a TypeScript/JavaScript repository, meant to answer questions about
-its code from a CLI, an MCP server and a web UI.
+[![CI](https://github.com/laden-st/repo-intel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/laden-st/repo-intel/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Node.js >= 26.15.1](https://img.shields.io/badge/node-%3E%3D%2026.15.1-brightgreen.svg)](https://nodejs.org)
 
-**Status:** the `repo-intel` command line scans a repository, once or after every change, answers questions about its imports, exports
-and symbols, lists what the changes since a commit can affect, and searches the code by text and, if wanted, by meaning. `repo-intel mcp` and
-`repo-intel serve` answer the same questions for MCP clients and over HTTP. With `--ui`, the latter also serves the web UI, which
-shows the import graph and searches in a browser. All of it is built on `@repo-intel/core`, and can be installed as one
-package. It is not published yet.
+Local, offline-first index of a TypeScript/JavaScript repository. It answers questions about the code: what a file imports and
+what imports it, what a change can affect, where something is declared, and where something is done. It does so on the
+command line, for MCP clients, over HTTP and in the browser.
 
-## Setup
+**Full User Guide:** [docs/GUIDE.md](docs/GUIDE.md) (English) | [docs/GUIDE.ru.md](docs/GUIDE.ru.md) (Русский)
 
-Needs Node.js 26.15.1 or newer and pnpm 11. Earlier 26.x versions have a critical vulnerability in
-`JSON.parse()` (CVE-2026-143945), and `pnpm install` refuses them.
+> **Not published yet.** Version 0.1.0 is not on npm. Until it is, install it from a `.tgz` that you [build yourself](#installation).
+
+## What it does
+
+- **Search** by words, by parts of identifiers (`user name` finds `getUserName`) and, with a small local model, by meaning.
+- **Imports:** what a file depends on, what depends on it, cycles, and the declaration behind a chain of re-exports. It understands path aliases
+  of `tsconfig.json` and `jsconfig.json`, packages of a monorepo and CommonJS.
+- **Impact:** every file that a change in one file can affect, or all changes of a branch.
+- **Incremental:** only changed files are parsed again, with `index` on demand or with `watch` after every change.
+- **MCP server** with six tools that only read, for clients such as Claude Code or an editor.
+- **Web UI** with the import graph, search, symbols and impact.
+- **Local:** everything runs on your machine without a key or an account, apart from one optional tool that asks a language model of your choice. See [Network and security](#network-and-security).
+
+## Installation
+
+Needs Node.js 26.15.1 or newer and about 500 MB, most of it for the runtime of the embedding model. Until the package is published, build it
+from this repository, which also needs pnpm 11:
+
+```sh
+pnpm install
+pnpm build
+cd dist/npm && pnpm pack                                        # laden-st-repo-intel-0.1.0.tgz
+npm install --global --ignore-scripts <path to the .tgz>        # then: repo-intel --help
+```
+
+Once it is published, `@laden-st/repo-intel` takes the place of the path.
+
+- **`--ignore-scripts`:** two dependencies have install scripts that are not needed. On Linux, one of them would download libraries for
+  graphics cards, and pnpm reports both as an error.
+- **The name of the command:** `@metaframelabs/repo-intelligence` and `@ekaone/repo-intel` are other projects, but they install a command `repo-intel` too. Only
+  one of the three can be installed globally. Next to one of them, install this package in a project and run it there with `npx repo-intel` (npm) or `pnpm exec repo-intel` (pnpm).
+
+## Quick start
+
+```sh
+repo-intel index --repo <path>                          # scan, then embed what is new
+repo-intel search "user name" --repo <path>
+repo-intel impact src/utils/math.ts --repo <path>       # every file that a change in it can affect
+repo-intel serve --ui --repo <path>                     # http://127.0.0.1:4783, until Ctrl+C
+```
+
+Without `--repo`, it is the current directory. The first `index` downloads the model, about 23 MB; with `--no-vectors` it does not, and search works by words
+only. The index is `<path>/.repo-intel/index.db`, which git ignores.
+
+## Commands
+
+| Command                            | What it does                                                                       |
+| ---------------------------------- | ---------------------------------------------------------------------------------- |
+| `index`                            | Brings the index up to date                                                        |
+| `watch`                            | Does the same after every change, until Ctrl+C                                     |
+| `status`                           | What the index holds, and what could not be parsed or loaded                       |
+| `search <query>`                   | Finds code by words and by meaning                                                 |
+| `symbol <query>`                   | Finds declarations by name or the start of a name                                  |
+| `deps <path>`, `dependents <path>` | What a file imports, and what imports it                                           |
+| `impact <path>`                    | Every file that a change in a file can affect                                      |
+| `diff`                             | The same for all changes since the last commit, or with `--base main` for a branch |
+| `cycles`                           | Files that import each other                                                       |
+| `export <path> <name>`             | The declaration behind an export                                                   |
+| `cite <citation>`                  | Checks whether `src/a.ts:10-20` exists                                             |
+| `serve`                            | The HTTP server on `127.0.0.1`, with `--ui` also the web UI                        |
+| `mcp`                              | The MCP server for a client that starts it                                         |
+
+`repo-intel <command> --help` lists the options. Every command but `serve` and `mcp` takes `--json`. The exit code is 0 if it is done, 1 if it failed or a citation is not
+valid, 2 for wrong usage and 130 if it was interrupted. The [guide](docs/GUIDE.md) has the details.
+
+### Leaving out files
+
+An optional `repo-intel.json` at the root of the repository leaves out files that are committed but not worth an index, with the patterns of `.gitignore`:
+
+```json
+{ "exclude": ["packages/legacy/", "**/__fixtures__/", "*.generated.ts"] }
+```
+
+It can only leave out more than [what is never indexed](#what-is-never-indexed) anyway. If it has a mistake, the scan fails and says why.
+
+## MCP server
+
+An MCP client starts `repo-intel mcp`. Run `repo-intel index` first; the server never creates or changes the index.
+
+```json
+{
+  "mcpServers": {
+    "repo-intel": { "command": "repo-intel", "args": ["mcp", "--repo", "<path>"] }
+  }
+}
+```
+
+On Windows this is a `.cmd` file, which some clients cannot start: they need `node` as the command, and the path of `lib/cli/src/index.js` in the package as the first argument.
+
+The tools are `search_code`, `find_symbol`, `trace_dependencies`, `resolve_export`, `find_cycles` and `explain_with_llm`; the resources `repo-intel://status` and `repo-intel://graph`. `repo-intel serve` has the same server at `/mcp`,
+next to an HTTP API under `/api`.
+
+## Network and security
+
+- **The index holds the source code** of the repository, but never `.env*`, key files, `node_modules` and the like: see [what is never indexed](#what-is-never-indexed).
+- **Two things use the network.** `index` and `watch` download the embedding model from huggingface.co on first use, and `search` does if the index has
+  embeddings and the model is gone. `explain_with_llm` sends code to a language model, but only if you set `REPO_INTEL_LLM_API_KEY`, `REPO_INTEL_LLM_BASE_URL` and
+  `REPO_INTEL_LLM_MODEL`. `--offline` forbids both.
+- **The server** listens on `127.0.0.1` only and refuses requests of websites. There is no login: every program on this machine can use it.
+- **A repository that you do not trust:** the scan follows no link out of it, and `diff` does not use its git settings, which could start programs. Delete a `.repo-intel` that comes with it, since
+  its answers can be wrong. What remains open is in [docs/DECISIONS.md](docs/DECISIONS.md), ADR 6, 11 and 43.
+- **Vulnerabilities:** please [report them privately](https://github.com/laden-st/repo-intel/security/advisories/new), not in an issue.
+
+## Development
+
+Earlier versions of Node.js 26 than 26.15.1 have a critical vulnerability in `JSON.parse()` (CVE-2026-143945), and `pnpm install` refuses them.
 
 ```sh
 node -v          # must print v26.15.1 or newer; with nvm: nvm use 26.15.1
 pnpm install
+node packages/cli/src/index.ts index --repo <path>              # the same as repo-intel index
 ```
+
+From the root of this repository, `pnpm --silent repo-intel <command>` is the same. With
+`pnpm --filter @repo-intel/cli start <command>`, relative paths start at `packages/cli`, so give `--repo` as an
+absolute path.
 
 `pnpm install` also makes git run `oxlint` and `oxfmt --check` before every commit (`.githooks/pre-commit`). If one of them finds something, there is
 no commit; `pnpm format` repairs the format. If there was nothing left to install, `pnpm run prepare` does it by itself.
@@ -52,247 +160,18 @@ followed out of a repository is checked with a named pipe on Windows, and on Lin
 installed; there is no such check for macOS. `.github/workflows/ci.yml` runs the checks on Linux, Windows and
 macOS, and the browsers on Linux.
 
-### Installing it
+### Working on the web UI
+
+Run `serve` in one terminal and Vite in another:
 
 ```sh
-pnpm build
-cd dist/npm && pnpm pack                                        # laden-st-repo-intel-0.1.0.tgz
-npm install --global --ignore-scripts <path to the .tgz>        # then: repo-intel --help
-```
-
-The package is called `@laden-st/repo-intel` and the command `repo-intel`. An installation takes about 500 MB, most of it for the
-runtime of the embedding model. Two dependencies have install scripts that are not needed, hence `--ignore-scripts`: on Linux, one of
-them would download libraries for graphics cards, and pnpm reports both as an error.
-
-## Command line
-
-```sh
-node packages/cli/src/index.ts index --repo <path>              # scan, then embed what is new
-node packages/cli/src/index.ts search "user name" --repo <path>
-```
-
-This is the same as `repo-intel <command>` of an installed package.
-
-From the root of this repository, `pnpm --silent repo-intel <command>` is the same. With
-`pnpm --filter @repo-intel/cli start <command>`, relative paths start at `packages/cli`, so give `--repo` as an
-absolute path.
-
-| Command                            | What it does                                                                                                          |
-| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `index`                            | Brings the index up to date. `--no-vectors` leaves out the embeddings and does not load the model; `--batch-size <n>` |
-| `watch`                            | `index` again [after every change](#keeping-the-index-up-to-date), with the same options                              |
-| `status`                           | What the index holds, files that could not be parsed, and `tsconfig.json` or similar that could not be loaded         |
-| `search <query>`                   | `--limit <n>`, `--path <prefix>`, `--lang <language>`, `--fts-only` (or `--no-vectors`)                               |
-| `symbol <query>`                   | Symbols by name or the start of a name. `--limit <n>`                                                                 |
-| `deps <path>`, `dependents <path>` | What a file imports, and what imports it. `--no-type-only`                                                            |
-| `cycles`                           | Files that import each other. `--include-type-only`                                                                   |
-| `impact <path>`                    | Every file that a change can affect. `--depth <n>`, `--no-type-only`                                                  |
-| `diff`                             | [What the changes since a commit can affect](#what-a-change-can-affect). `--base <commit>`, `--depth <n>`             |
-| `export <path> <name>`             | The declaration behind an export                                                                                      |
-| `cite <citation>`                  | Checks `src/a.ts:10-20`                                                                                               |
-| `serve`                            | The [HTTP server](#http-server), with `--ui` also the [web UI](#web-ui)                                               |
-| `mcp`                              | The [MCP server](#mcp-server) for a client that starts it                                                             |
-
-`serve` and `mcp` run until they are stopped and have options of their own. Every other command takes `--repo <path>` (default: the current directory), `--db <path>`, `--json` and `--help`. A
-`<path>` is relative to the repository, and one that leads out of it or to a secret is refused. An argument that
-starts with `-` goes last, after `--`: `search --limit 5 -- --repo`. Instead of a command, `--version` or `-V` prints the version.
-
-- **The index** is `<repo>/.repo-intel/index.db`, with a `.gitignore` next to it. It holds the source code of the
-  repository. Only `index` and `watch` create it, and only these two and a reindex through `serve` change it; everything else
-  fails if it is missing. One of them can do so at a time: `index` fails if another program is updating the index, which the empty file
-  `index.db-lock` next to it is for.
-- **The model** is about 23 MB. `index` and `watch` download it from huggingface.co on first use, unless `--no-vectors` or
-  `--offline` is given, and keep it in `~/.cache/repo-intel/models` or `--cache-dir`. `search` needs it only if the
-  index has embeddings, and downloads it too if it is gone. If it cannot be had, the index is complete all the same, and
-  the reason is in `stderr` and in `embedError`. With `--no-vectors`, nothing is downloaded; what `explain_with_llm` sends is
-  decided by its key and by `--offline` (see [MCP server](#mcp-server)). If embedding takes longer than 5 s, `index` says how
-  long the rest will take. It can be stopped, and goes on the next time.
-- **Output:** `stdout` holds the result alone, with `--json` as one document that matches a schema in
-  `contracts.ts`. Progress and errors go to `stderr`; after an error, `stdout` is empty. Nobody has to read `stderr`: if it is
-  closed, every command goes on, also `watch`, `serve` and `mcp`, and what it would have said there is lost. If `stdout` is closed, a
-  command ends, `watch` with its next result; only `serve` goes on.
-- **Exit codes:** 0 done, also if files could not be parsed or embedded; 1 failed, or the citation is not valid;
-  2 wrong usage; 130 interrupted, except for `watch`, which ends with 0 after Ctrl+C. After Ctrl+C, what was finished is kept, and the next `index` goes on from there. A second
-  Ctrl+C does not wait. It can leave a small `repo-intel-scan-*` directory in the temporary directory, which an `index` after a week or more removes. After `diff`, it can be a `repo-intel-git-*` directory with the names of
-  branches and tags, which nothing removes.
-- **Files that crash the parser** or take longer than 60 s cost one restart of the scan. They are listed as
-  `Parser crashed` or `Indexing timed out` and left alone until they change. After 50 crashes or 5 timeouts in one run,
-  `index` stops with 1; run it again to go on. It also stops with 1 if the scan makes no progress for 60 s between files.
-
-### Keeping the index up to date
-
-`repo-intel watch` takes the options of `index` and prints a line for each update, with `--json` one document on each line. It starts one 0.2 s after the
-last change, or after 2 s if the changes do not end. Run it next to `mcp` or `serve`: they see every update.
-
-- What is never indexed does not wake it up: `node_modules`, `dist`, `.git`, `.repo-intel` and what `.gitignore` or `repo-intel.json` leave out.
-- New code comes before embeddings. If the model cannot be had, `watch` says so once and goes on without it.
-- While another program updates the index, it waits. If an update fails, for example because of a mistake in `repo-intel.json`, it says so and
-  tries again after the next change. It ends with 1 if the first update fails or if the repository is gone.
-- On Linux, it needs one watch of the system for each directory; if there are not enough, raise `fs.inotify.max_user_watches`. In WSL2, it does not
-  notice changes below `/mnt`, nor does it on most network drives.
-
-### What a change can affect
-
-`repo-intel diff` lists the source files that have changed since the last commit, staged or not, and every file that depends on them. With `--base main`, they are
-compared with the last commit that `main` and `HEAD` have in common, so it is about all of a branch. A name can be a branch, a tag or a hash, also with `~2` or `^`.
-
-```text
-Changed since 4f1c2d9a01:
-M  src/utils/math.ts
-D  src/old.ts  (not in the index: what depends on it is not known)
-
-Can be affected:
-1  src/utils/index.ts
-2  src/index.ts
-```
-
-- The answer comes from the index, so run `index` first or keep `watch` running. New files are listed as soon as they are indexed.
-- For a deleted file, relative imports that lead nowhere now are followed. Those through an alias are not.
-- Only source files count, and others that a source file imports, such as JSON. A file has not changed if it only has the line ends of Windows instead of
-  those of Unix.
-- It needs git in `PATH`, and `--repo` has to be the top directory of a working tree, which can be a linked one. The settings of the repository are not used, since they
-  can make git start programs: see ADR 43 in [docs/DECISIONS.md](docs/DECISIONS.md). A repository that borrows objects from another one is refused.
-
-### Leaving out files
-
-An optional `repo-intel.json` at the root of the repository leaves out files and directories that are committed but not worth an index:
-
-```json
-{ "exclude": ["packages/legacy/", "**/__fixtures__/", "*.generated.ts"] }
-```
-
-The patterns are those of `.gitignore`, with `/` on every system and without `!`. This is the only setting, and it can only leave out more: nothing in this file brings back what
-`.gitignore` or the list of [what is never indexed](#what-is-never-indexed) leaves out. It is also the way to leave out what Yarn puts next to the
-code, such as `.pnp.cjs` and `.yarn/`, if it is committed. If the file has a mistake, another key or more than 64 KiB, the
-scan fails and says why, and the index stays as it was.
-
-## MCP server
-
-An MCP client such as Claude Code or an editor starts `repo-intel mcp` and talks to it over stdin and stdout.
-The index has to exist already; the server never creates or changes it. A client is typically configured like
-this:
-
-```json
-{
-  "mcpServers": {
-    "repo-intel": {
-      "command": "node",
-      "args": ["<path to this repository>/packages/cli/src/index.ts", "mcp", "--repo", "<path>"]
-    }
-  }
-}
-```
-
-With an installed package, `"command": "repo-intel"` and `"args": ["mcp", "--repo", "<path>"]` do the same. On Windows this is a `.cmd` file, which some
-clients cannot start: they need `node` and the path of `lib/cli/src/index.js` in the package.
-
-| Tool                 | What it does                                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `search_code`        | Finds code: `query`, `limit`, `pathPrefix`, `language`, `ftsOnly`                                                  |
-| `find_symbol`        | Finds declarations by name or its start: `query`, `limit`                                                          |
-| `trace_dependencies` | `path` and `direction`: `deps`, `dependents` or `impact`, the last one with `maxDepth`; `includeTypeOnly`          |
-| `resolve_export`     | Follows re-exports to the declaration: `path`, `exportName`                                                        |
-| `find_cycles`        | Files that import each other: `includeTypeOnly`                                                                    |
-| `explain_with_llm`   | Has a language model answer from the code: `question`, `path` (a file or directory), `limit` (up to 30), `ftsOnly` |
-
-The resources `repo-intel://status` and `repo-intel://graph` hold what `status` prints and the whole import graph.
-A resource over 1,000,000 characters is refused.
-
-- **Options:** `--repo <path>` (default: the current directory), `--db <path>`, `--no-vectors`, `--offline`,
-  `--cache-dir <path>`, `--help`.
-- **Network:** the first five tools never use it. The embedding model is not downloaded either: run
-  `repo-intel index` once without `--offline`. Without the model, `search_code` searches by words and says why.
-- **`explain_with_llm`** needs `REPO_INTEL_LLM_API_KEY`, `REPO_INTEL_LLM_BASE_URL` (such as
-  `https://api.example.com/v1`) and `REPO_INTEL_LLM_MODEL` in the environment, for any service with an
-  OpenAI-compatible `POST /chat/completions`. It sends the question and up to 40,000 characters of code there. If one
-  is missing, or with `--offline`, the result is `{ "available": false, "reason": "…" }`. `verifiedCitations` in the
-  answer exist in the index, `rejectedCitations` do not. That a citation exists does not prove the answer.
-- **Output:** `stdout` holds the protocol alone, apart from `--help`; everything else goes to `stderr`. Exit codes: 0 after the client has
-  gone or a signal, 1 if there is no index, 2 for wrong usage, 130 after a signal while
-  it is already stopping, which then does not wait for anything.
-
-## HTTP server
-
-```sh
-node packages/cli/src/index.ts serve --repo <path>              # http://127.0.0.1:4783
-```
-
-It takes the options of the MCP server, `--port <n>` (0 for any free port) and `--ui` for the [web UI](#web-ui). It prints its address to `stdout` and
-stops on Ctrl+C, also in the middle of a reindex, of which the finished part is kept. A second Ctrl+C does not wait
-for anything (exit code 130). The index has to exist already.
-
-| Route                         | Answer                                                                                         |
-| ----------------------------- | ---------------------------------------------------------------------------------------------- |
-| `/`, `/icon.svg`, `/assets/…` | Only with `--ui`: the page and its four files, from a fixed list                               |
-| `/mcp`                        | The MCP server, over Streamable HTTP without sessions                                          |
-| `GET /api/health`             | `{ "ok": true, "version": "…" }`                                                               |
-| `GET /api/status`             | What the index holds                                                                           |
-| `GET /api/search?q=`          | `limit`, `path` (a prefix), `lang`, `ftsOnly`                                                  |
-| `GET /api/symbols?q=`         | `limit`                                                                                        |
-| `GET /api/graph`              | `includeTypeOnly` (default: `true`)                                                            |
-| `GET /api/cycles`             | `includeTypeOnly` (default: `false`)                                                           |
-| `GET /api/deps?path=`         | `includeTypeOnly` (default: `true`)                                                            |
-| `GET /api/dependents?path=`   | `includeTypeOnly` (default: `true`)                                                            |
-| `GET /api/impact?path=`       | `depth`, `includeTypeOnly` (default: `true`)                                                   |
-| `GET /api/export?path=&name=` | The declaration behind an export                                                               |
-| `GET /api/cite?value=`        | Whether a citation is valid                                                                    |
-| `POST /api/reindex`           | Brings the index up to date and answers when it is done. Body: `{ "noVectors": true }` or none |
-
-Answers match the schemas in `contracts.ts`. Errors are `{ "error": { "code", "message" } }`: 400 for wrong input, an
-unknown parameter or an invalid path; 403 for a path that is denied or outside the repository, or a foreign `Host` or
-`Origin`; 404 for a path that does not exist or is not indexed, and for an unknown route; 409 while another reindex or
-another program updates the index; 413 for a body over 1 MiB; 500 without details, which are in `stderr`; 503 while the
-server stops. A request that is not valid HTTP, or has `%2e%2e` in its path, gets a 400 without a body.
-
-The server is for programs on this machine only, and any of them can use it: there is no login.
-
-- It listens on `127.0.0.1`. No option changes that; `--host` with another address is refused.
-- The `Host` header has to be `127.0.0.1`, `localhost` or `[::1]` with the port of the server. This stops websites
-  that point their own domain to this machine (DNS rebinding).
-- A request with an `Origin` header, which browsers send, is refused unless the origin is the server itself or was
-  allowed with `--cors-origin http://localhost:5173`. Only origins on this machine can be allowed.
-- These rules hold for the page of `--ui` as well. It is the only answer that a browser may run scripts for, and only those of
-  this server.
-
-## Web UI
-
-It needs an index that exists already, and in this repository `pnpm build` once:
-
-```sh
-node packages/cli/src/index.ts serve --ui --repo <path>         # http://127.0.0.1:4783
-```
-
-The page has to be opened as `127.0.0.1` or `localhost`; under any other address the server refuses its requests, as it does
-those of other websites. It loads nothing from other hosts.
-
-To work on the page itself, run `serve` in one terminal and Vite in another:
-
-```sh
-pnpm --filter @repo-intel/web dev                               # http://127.0.0.1:5173
+node packages/cli/src/index.ts serve --repo <path>              # the API, on http://127.0.0.1:4783
+pnpm --filter @repo-intel/web dev                               # the page, on http://127.0.0.1:5173
 ```
 
 `pnpm --filter @repo-intel/web preview` shows the built page on port 4173. Both pass `/api` on to
 `http://127.0.0.1:4783`, or to the address in the environment variable `VITE_API_TARGET`. The server needs no
 `--cors-origin` for that.
-
-| View         | What it shows                                                                                           |
-| ------------ | ------------------------------------------------------------------------------------------------------- |
-| **Graph**    | Files and imports; cycles in red, type-only imports dashed, files that are not indexed with cut corners |
-| **Search**   | `search` with its filters, whether vectors were used and why not, and what found each hit               |
-| **Symbols**  | Declarations by name or its start, with signature and documentation                                     |
-| **Citation** | Whether `src/a.ts:10-20` exists in the index                                                            |
-
-- **A file** in the graph or in the list next to it opens the inspector: what it imports, what imports it, every file
-  that a change can affect, colored by distance, and the declaration behind an export. A path in any other view leads
-  there too.
-- **What is around a file:** "The graph shows" in the inspector leaves only the files within 1 to 4 imports of it: what it
-  imports, directly or not, and what imports it. The path filter then applies to these. A file that is not drawn there takes
-  over when it is opened, and "Show all files" ends it.
-- **Large repositories:** up to 300 files with 750 imports are arranged neatly, and up to 2000 files with 4000 imports quickly,
-  both outside of the page, which stays usable. If that is not enough, files that are not indexed, such as declaration files
-  and JSON, are left out of the drawing, and the page says how many. If there is still too much, nothing is drawn until a filter
-  leaves less. The list counts all files in any case and shows the first 300. The force layout is for up to 300 files and stops after 8 s.
-- **Reindex** in the header is `POST /api/reindex`. Afterwards every view reads its data again.
 
 ## Repository map
 
@@ -400,6 +279,7 @@ pnpm --filter @repo-intel/web dev                               # http://127.0.0
 | `packaging/README.md`                     | The README of the package                                                                                |
 | `LICENSE`                                 | MIT. The licenses of what is in the page are in `THIRD_PARTY_NOTICES` of the package                     |
 | `.github/workflows/ci.yml`                | Checks on three systems, the package, the browser tests and `pnpm audit`                                 |
+| `docs/GUIDE.md`, `docs/GUIDE.ru.md`       | The user guide, in English and in Russian                                                                |
 | `docs/DECISIONS.md`                       | Architecture decision records                                                                            |
 | `docs/PROGRESS.md`                        | What is done, what comes next, and what has not been checked                                             |
 
