@@ -1215,6 +1215,7 @@ test("a change in tsconfig.json, or in a file it extends, is applied without par
     "a.ts": 'import "@x";\n',
     "one.ts": "export {};\n",
     "two.ts": "export {};\n",
+    "three.ts": "export {};\n",
     "tsconfig.json": aliasConfig("./one.ts"),
   });
   const { db, scan } = indexRepo(t, repo);
@@ -1228,9 +1229,11 @@ test("a change in tsconfig.json, or in a file it extends, is applied without par
   writeRepoFile(repo, "config/base.json", aliasConfig("../one.ts"));
   scan();
   assert.equal(targetOf(db, "a.ts"), "one.ts");
-  writeRepoFile(repo, "config/base.json", aliasConfig("../two.ts"));
+  // Longer than before on purpose: of a file with this name only the stat data counts, which can be the same on NTFS
+  // after two quick writes of the same length (ADR 12).
+  writeRepoFile(repo, "config/base.json", aliasConfig("../three.ts"));
   assert.equal(scan().parsed, 0);
-  assert.equal(targetOf(db, "a.ts"), "two.ts");
+  assert.equal(targetOf(db, "a.ts"), "three.ts");
 });
 
 test("a broken tsconfig.json is reported on every scan and disables only its aliases", (t) => {

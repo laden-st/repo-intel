@@ -249,10 +249,16 @@ test("does not react to what makes no difference, least of all to itself", async
   else assert.equal(updates.length, before, tooMany());
 
   // A name that only starts like that of the index is something else.
+  const quiet = updates.length;
   writeRepoFile(repo, "tmp/index.ts", SOURCE);
-  await waitUntil("it is indexed", () => files().includes("tmp/index.ts"));
+  // Not with `files()`: if it reads when the update is over, its read-only connection leaves `-shm` and `-wal` behind.
+  await waitUntil("an update finds it", () =>
+    updates.slice(quiet).some(({ scan }) => scan.added === 1),
+  );
+  await rest();
   await stop();
   assert.deepEqual(readdirSync(join(repo, "tmp")).toSorted(), ["index", "index-lock", "index.ts"]);
+  assert.ok(files().includes("tmp/index.ts"));
 });
 
 test("a storm of changes is one update, and one without an end does not stop them", async (t) => {
