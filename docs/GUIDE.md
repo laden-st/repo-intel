@@ -65,8 +65,8 @@ The automated tests run on Linux, Windows and macOS. What is listed here was not
   answers were right. Not tried: working with it for longer, whether an assistant chooses the right tool by itself, tool calls over HTTP from Claude Code, and Claude Desktop, VS Code or another editor.
 - **Other language models than one of DeepSeek.** `explain_with_llm` was called once with `deepseek-flash`, and [it worked](#13-answers-of-a-language-model-explain_with_llm). Not tried: other
   services, errors of a real service, long answers, and a call from Claude Code.
-- **A global installation on Linux and macOS.** `npm install --global --ignore-scripts` was tried on Windows with npm 11.21.3, and installations into a directory with npm and with pnpm, always from a built
-  `.tgz`. Not tried: a global installation with pnpm, and any installation from the npm registry.
+- **An installation from the npm registry on Linux and macOS.** On Windows 10, with Node.js 26.15.1 and npm 11.21.3, `npm install --global --ignore-scripts @laden-st/repo-intel@0.1.0` worked. Installations into a
+  directory were tried with npm and with pnpm, but only from a built `.tgz`. Not tried: any global installation on Linux and macOS, a global one with pnpm, and one from the registry into a project.
 - **The download of the model on Linux and macOS** by the installed package. On Windows it loaded 5 files, 23.69 MB, into an empty cache; with indexing 23 files, that took 30 seconds. Not tried: a proxy, and a
   connection that breaks off.
 - **Real projects with Yarn Plug'n'Play, and Bun.** Small monorepos were made for the test and installed with the real Yarn 1, 2 and 4, with Plug'n'Play and so without `node_modules`. Imports between their packages led to the

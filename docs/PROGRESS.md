@@ -5,11 +5,14 @@ Where the work stands, so that any session can go on from here. Decisions belong
 
 **Now:** all milestones are done: M0 (`4dcb31e`, `978472c`), M1 (`1e618d4`, `b1068f8`), M2 (`9dab3cb`, `4d314da`), M3 (`b2972ed`), M4a (`f38af77`), M4b (`cf3734f`)
 and M5, the acceptance (`3758c2e`, 2026-12-27). After them came the order of imports (`bd0837d`), more lint rules (`aa7504e`, ADR 45), `--version` (`fe3f744`), and on top of that `oxlint` and `oxfmt`
-before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metadata of the package (ADR 38). What a release still needs is in [Before a release](#before-a-release).
+before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metadata of the package (ADR 38). Version 0.1.0 was released on 2026-12-28. What has not been checked is in [Before a release](#before-a-release).
 
-The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there. Everything passed in the last run, for `912dc83`; see [What CI has shown](#what-ci-has-shown).
+The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there. Everything passed in the last run, for `d39408c`; see [What CI has shown](#what-ci-has-shown).
 
-**In work:** the release of 0.1.0. It is prepared, but not published; what is left is in [To publish 0.1.0](#to-publish-010). The documentation is on GitHub since `912dc83` (2026-12-28): `README.md` is a short overview with the parts for developers, `docs/GUIDE.md` is the user guide in English, and `docs/GUIDE.ru.md` is the same guide in Russian, section by section, so a change in one belongs in the other too.
+**Released:** 0.1.0, on 2026-12-28, from `d39408c` with the tag `v0.1.0`: on [GitHub](https://github.com/laden-st/repo-intel/releases/tag/v0.1.0) and on
+[npm](https://www.npmjs.com/package/@laden-st/repo-intel), where `latest` is `0.1.0`. What was done for it, and what is still open, is in [To publish 0.1.0](#to-publish-010).
+
+The documentation is on GitHub since `912dc83` (2026-12-28): `README.md` is a short overview with the parts for developers, `docs/GUIDE.md` is the user guide in English, and `docs/GUIDE.ru.md` is the same guide in Russian, section by section, so a change in one belongs in the other too.
 
 ## Rules for every milestone
 
@@ -418,25 +421,25 @@ The final run went strictly one after the other.
 
 ## Before a release
 
-Apart from what is said to be done, to work or to pass, none of this has been checked. The first row needs the owner. The sections above say what was known at the end of each milestone, so
+Apart from what is said to be done, to work or to pass, none of this has been checked. The sections above say what was known at the end of each milestone, so
 what is "not verified" there can be settled here.
 
 | What                               | State                                                                                                                                                                                             |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`@laden-st/repo-intel` on npm**  | Prepared, not published. npm did not know the name on 2026-12-28 either, and the organization `laden-st` is there (ADR 38). See [below](#to-publish-010)                                          |
+| **`@laden-st/repo-intel` on npm**  | Done: 0.1.0 is there since 2026-12-28, see [below](#to-publish-010). Open: a workflow that publishes the next versions                                                                            |
 | A real language model              | `explain_with_llm` worked with DeepSeek, see [below](#what-was-tried-by-hand). Open: other services, errors of a real one, long answers, a call from Claude Code                                  |
 | The documentation                  | Done and pushed in `912dc83`. The README of the package links to the guides on `main`, and they are there                                                                                         |
 | CI on GitHub                       | All five checks pass, see [below](#what-ci-has-shown). One test of `watch` can still fail on a busy machine. `actionlint` was never run                                                           |
 | Reports of vulnerabilities         | Private vulnerability reporting is on since 2026-12-28, and `README.md` links to the form. There is no `SECURITY.md`. Nobody has sent a report to try it                                          |
 | macOS                              | Its tests pass in CI. Open: `watch` for long or in a large repository; names that differ in case; links to a network path                                                                         |
-| Firefox on Linux                   | `page.goto` hung in 2 of 48 scenarios with `serve --ui`, nobody knows why, see [below](#what-ci-has-shown)                                                                                        |
+| Firefox on Linux                   | `page.goto` hung in 2 of 56 scenarios with `serve --ui`, nobody knows why, see [below](#what-ci-has-shown)                                                                                        |
 | Safari, released Firefox and Edge  | Tried were WebKit, Firefox and Chromium of Playwright, and the browser in the Claude app; on Linux only the first three                                                                           |
 | A screen reader                    | Names and roles are there, but nobody has listened to the page. The graph is a canvas; the list next to it has the same files                                                                     |
 | Claude Code or an editor as client | Claude Code 2.1.233 used the five tools without a language model, see [below](#what-was-tried-by-hand). Open: daily work, its own choice of a tool, tools over HTTP, Claude Desktop, VS Code      |
 | Yarn and Bun                       | Yarn 1, 2 and 4 with Plug'n'Play work, really installed, see [below](#what-was-tried-by-hand). Open: a real project with it, and Bun. The links of Bun, and of Yarn without it, were made by hand |
 | Downloading the model              | The installed package did it on Windows, see [below](#what-was-tried-by-hand). Open: Linux, macOS, a proxy, a connection that breaks off                                                          |
 | Large repositories                 | Tried with 545 real and with 3000 generated files, see [below](#what-was-tried-by-hand). Open: a real one with thousands of files, too few inotify watches (`ENOSPC`), a network share            |
-| A global installation              | `npm install --global` works on Windows, see [below](#what-was-tried-by-hand). Open: Linux, macOS, pnpm with `--global`, and any installation from the registry of npm                            |
+| A global installation              | `npm install --global` works on Windows, from a `.tgz` and from the registry of npm, see [below](#what-was-tried-by-hand). Open: Linux, macOS, pnpm with `--global`                               |
 | `--version`                        | Done in `fe3f744`: `repo-intel --version` or `-V`, instead of a command. `pnpm test:package` asks the installed package for it                                                                    |
 
 ### To publish 0.1.0
@@ -444,22 +447,27 @@ what is "not verified" there can be settled here.
 Prepared on 2026-12-28: `private: true` is out of the manifest that `packaging/build.ts` writes, and `package.test.ts` checks that; `CHANGELOG.md` is new; the READMEs and the
 guides install `@laden-st/repo-intel` from npm and say what the trials below have shown. `private: true` stays in the manifests at the root and in `packages/*`.
 
-Left, each with a yes of the owner:
+Done on the same day, each with a yes of the owner:
 
-1. Commit, push, and wait until CI is green.
-2. Tag the commit `v0.1.0`, which the link at the end of `CHANGELOG.md` needs, and make the GitHub Release.
-3. Build again from that commit and publish `dist/npm`. Until then, npm does not find what `README.md` on GitHub says to install, so this should follow soon.
-4. Install it from the registry, and then take "not tried" for that out of both guides and out of the table above.
+1. **Commit and CI:** `d39408c` is pushed, and all five checks passed, see [What CI has shown](#what-ci-has-shown).
+2. **GitHub:** the annotated tag `v0.1.0` and the [release](https://github.com/laden-st/repo-intel/releases/tag/v0.1.0), with the `.tgz` and `SHA256SUMS.txt`.
+3. **npm:** [`@laden-st/repo-intel`](https://www.npmjs.com/package/@laden-st/repo-intel) 0.1.0 is the same `.tgz`, built from `d39408c`. What the registry delivers is equal to it, byte for byte.
+4. **Installed from the registry** on Windows 10, see [below](#what-was-tried-by-hand). Both guides and the table above say so.
 
-If that happens on another day, the date in `CHANGELOG.md` changes.
+Still open:
+
+- An installation from the registry on Linux and macOS, with pnpm, and into a project.
+- `serve`, `mcp` and the model with the package from the registry. The trials of them below used a package that was built from `912dc83`.
+- Trusted publishing from GitHub Actions (OIDC), which the owner wants for the next versions. There is no workflow for it: `.github/workflows` has only `ci.yml`, and 0.1.0 was published by hand.
 
 ### What was tried by hand
 
-On 2026-12-28, on Windows 10 with Node.js 26.15.1, for `912dc83`. No bug was found in the code. What is still open is in the table above.
+On 2026-12-28, on Windows 10 with Node.js 26.15.1, for `912dc83`; only the installation from the registry was for `d39408c`. No bug was found in the code. What is still open is in the table above.
 
 With the installed package:
 
 - **`npm install --global --ignore-scripts`** of the `.tgz`, npm 11.21.3: 57 packages, 502 MB. `repo-intel --version` answered in Git Bash, PowerShell and cmd.
+- **From the registry:** `npm install --global --ignore-scripts @laden-st/repo-intel@0.1.0`, npm 11.21.3: 57 packages. `--version`, and `index --no-vectors --offline` and `status` on a copy of the fixture, ended with exit 0.
 - **The model** was downloaded into an empty `--cache-dir`: 5 files, 23,685,697 bytes. With indexing the fixture, it took 30.0 s. After that, `search --offline` was `hybrid`.
 - **Claude Code 2.1.233,** one run of `claude -p` over stdio on the fixture, with prepared arguments: `search_code`, `find_symbol`, `trace_dependencies`, `resolve_export`, `find_cycles` and `repo-intel://status` answered right,
   in 8.2 s and without a refused permission. `"command": "repo-intel"` is enough on Windows if Node.js 26.15.1 is in the `PATH` of Claude Code.
@@ -478,7 +486,8 @@ Other programs ran at the same time, so the times only show the order of magnitu
 
 ### What CI has shown
 
-The last run is [52270003315](https://github.com/laden-st/repo-intel/actions/runs/52270003315) of 2026-12-28, for `912dc83`, with Node.js 26.15.1. All five checks passed, the one on macOS at the second attempt: for the first, GitHub had no machine. The run before it, [52254218460](https://github.com/laden-st/repo-intel/actions/runs/52254218460) for `75d7c79`, was the first green one. Both had these numbers:
+The last run is [52287158135](https://github.com/laden-st/repo-intel/actions/runs/52287158135) of 2026-12-28, for `d39408c`, with Node.js 26.15.1. All five checks passed, the one on macOS at the second attempt: for the first, GitHub had no machine. It was the same in the run before it,
+[52270003315](https://github.com/laden-st/repo-intel/actions/runs/52270003315) for `912dc83`. The first green one was [52254218460](https://github.com/laden-st/repo-intel/actions/runs/52254218460) for `75d7c79`. All three had these numbers:
 
 | Check                                                              | Linux (Ubuntu 26.04)                                   | Windows (Server 2025)                                  | macOS 26 (arm64)                                       |
 | ------------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------ |
@@ -492,7 +501,7 @@ The last run is [52270003315](https://github.com/laden-st/repo-intel/actions/run
 `pnpm audit` knows no vulnerability. The cache of pnpm was found on all three systems.
 
 - **Two races on Windows, both in the tests and older than `db5ddb3`.** They failed the run for `db5ddb3` and did not show in the two before. Nothing in `src` was changed for them. Since `75d7c79` the tests are
-  changed, and both passed in CI: on Windows `watch.test.ts` has 12 pass, 0 fail, 3 skipped, and `resolve.test.ts` 37 pass, 0 fail, 1 skipped. Two green runs do not prove much, since the old tests passed there in two of three runs, too.
+  changed, and both passed in CI: on Windows `watch.test.ts` has 12 pass, 0 fail, 3 skipped, and `resolve.test.ts` 37 pass, 0 fail, 1 skipped. Three green runs do not prove much, since the old tests passed there in two of three runs, too.
   - `watch.test.ts`, "does not react to what makes no difference": `-shm` and `-wal` were left next to the index. The test itself makes them if it reads the index when the update is over, since a read-only connection does not
     remove them. Now it waits for the result of the update, stops, looks at the directory, and only then reads the index. With a reader that was made slow, the old test failed here just like in CI, and the new one passes.
   - `resolve.test.ts`, "a change in tsconfig.json, or in a file it extends": two quick writes of the same length to `config/base.json`, and the import still led to the first target. Of such a file only the stat data counts (ADR 12), and
@@ -500,9 +509,9 @@ The last run is [52270003315](https://github.com/laden-st/repo-intel/actions/run
 - **Not fixed, seen once here on a busy machine and never in CI:** the same test of `watch` can fail with "1 updates too many". `rest()` in `watch.test.ts` takes 1.2 s without a result for the end, but an update can take longer.
 - **`watch` on macOS:** "does not react to what makes no difference" saw one update too many, in both runs that reached it before `db5ddb3`. The system reported a write to `README.md` and `types.d.ts` as if both were new, which
   costs an update that finds nothing. `tree-watcher.ts` stays as it is, because a file that is really new looks the same (ADR 44). For these two files the test now allows one update on macOS, and still none for
-  what is left out. So changed, it passed there in all three runs since, as did the other 14 tests of `watch.test.ts`. On Linux all 15 pass as well.
-- **Firefox on Linux:** in the first of the five runs, [52145374431](https://github.com/laden-st/repo-intel/actions/runs/52145374431), `page.goto` gave up after 15 s in both attempts, each time in another scenario with `serve --ui`.
-  The four runs since had no such failure, which makes 2 of 48. The cause is not known, and nothing was fixed. Both times the scenarios of Chromium still ran next to it. Those of Firefox with `vite preview` never hung, but they
+  what is left out. So changed, it passed there in all four runs since, as did the other 14 tests of `watch.test.ts`. On Linux all 15 pass as well.
+- **Firefox on Linux:** in the first of the six runs, [52145374431](https://github.com/laden-st/repo-intel/actions/runs/52145374431), `page.goto` gave up after 15 s in both attempts, each time in another scenario with `serve --ui`.
+  The five runs since had no such failure, which makes 2 of 56. The cause is not known, and nothing was fixed. Both times the scenarios of Chromium still ran next to it. Those of Firefox with `vite preview` never hung, but they
   always came after Chromium had finished, so this does not prove that `serve --ui` is the reason. If it happens again, `e2e/page.ts` prints what the browser and the server have seen.
 
 ## What the planning phase found
@@ -572,10 +581,10 @@ command on. No agents otherwise.
 
 ## Decisions of the owner
 
-| Needed   | Question                       | Recommendation                                                                          |
-| -------- | ------------------------------ | --------------------------------------------------------------------------------------- |
-| settled  | Will there be a GitHub remote? | Yes, a public one since 2026-12-27, see [What CI has shown](#what-ci-has-shown)         |
-| any time | When is the package published? | 0.1.0 is prepared, see [To publish 0.1.0](#to-publish-010). Each step there needs a yes |
+| Needed  | Question                       | Recommendation                                                                         |
+| ------- | ------------------------------ | -------------------------------------------------------------------------------------- |
+| settled | Will there be a GitHub remote? | Yes, a public one since 2026-12-27, see [What CI has shown](#what-ci-has-shown)        |
+| settled | When is the package published? | 0.1.0 on 2026-12-28, see [To publish 0.1.0](#to-publish-010). The next one needs a yes |
 
 ## Open risks
 
