@@ -1,6 +1,7 @@
 import { createSignal, For, onFlush } from "solid-js";
 
 import { CitationView } from "./components/citation-view.tsx";
+import { isSameIndex, type IndexedFiles } from "./components/examples.tsx";
 import { GraphView } from "./components/graph-view.tsx";
 import { SearchView } from "./components/search-view.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
@@ -20,6 +21,10 @@ export function App() {
   /** Goes up after a reindex, which makes everything ask the API again. */
   const [revision, setRevision] = createSignal(0);
   const [selected, setSelected] = createSignal<string>();
+  /** From the graph, so that the other views need not ask for it. */
+  const [files, setFiles] = createSignal<IndexedFiles | undefined>(undefined, {
+    equals: isSameIndex,
+  });
 
   const showInGraph = (path: string): void => {
     // At once: together with the selection it would wait until the file has been looked up.
@@ -53,13 +58,28 @@ export function App() {
       </nav>
       <main class="min-h-0 flex-1 overflow-y-auto">
         <div class="h-full" hidden={hiddenUnless("graph")}>
-          <GraphView revision={revision()} selected={selected()} onSelect={setSelected} />
+          <GraphView
+            revision={revision()}
+            selected={selected()}
+            onSelect={setSelected}
+            onFiles={setFiles}
+          />
         </div>
         <div hidden={hiddenUnless("search")}>
-          <SearchView revision={revision()} onOpen={showInGraph} />
+          <SearchView
+            revision={revision()}
+            isShown={view() === "search"}
+            files={files()}
+            onOpen={showInGraph}
+          />
         </div>
         <div hidden={hiddenUnless("symbols")}>
-          <SymbolsView revision={revision()} onOpen={showInGraph} />
+          <SymbolsView
+            revision={revision()}
+            isShown={view() === "symbols"}
+            files={files()}
+            onOpen={showInGraph}
+          />
         </div>
         <div hidden={hiddenUnless("citation")}>
           <CitationView revision={revision()} onOpen={showInGraph} />

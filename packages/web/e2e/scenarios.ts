@@ -36,6 +36,31 @@ async function waitForFiles(page: Page, count: number): Promise<string[]> {
   return section.getByRole("button").allInnerTexts();
 }
 
+/** What the page has searched for, by itself or for the user. */
+const probesIn = (requests: readonly string[]) =>
+  requests.filter((request) => /^\/api\/(?:search|symbols)\?/.test(request));
+
+/** 105 files that are indexed, 60 of them in `packages/core/`. Every second one imports `hub.ts`. */
+function createLargeRepo(): Record<string, string> {
+  const files: Record<string, string> = {
+    "packages/core/hub.ts": "export const hub = 1;\nexport type Hub = number;\n",
+    "packages/core/main.ts": 'import "./hub.ts";\n',
+    "packages/core/typed.ts": "export type Typed = number;\n",
+  };
+  // In a ring, so that something imports each of them.
+  const add = (directory: string, count: number, hub: string) => {
+    for (let index = 0; index < count; index++) {
+      const next = `import "./part${(index + 1) % count}.ts";\n`;
+      files[`${directory}/part${index}.ts`] = index % 2 === 0 ? `import "${hub}";\n${next}` : next;
+    }
+  };
+  add("packages/core", 57, "./hub.ts");
+  add("packages/core-utils", 25, "../core/hub.ts");
+  add("packages/web", 20, "../core/hub.ts");
+  files["packages/core/part0.ts"] += 'import type { Typed } from "./typed.ts";\n';
+  return files;
+}
+
 /** What an attacker would try, as if one of the texts had become HTML, and how the browser reports its refusal. */
 const ATTEMPTS: [what: string, refusal: RegExp, attempt: (address: string) => void][] = [
   [
@@ -215,15 +240,19 @@ function defineScenariosFor(type: BrowserType, front: Front): void {
 
   test(`${name}: the graph can show only what is around a file`, LIMIT, async (t) => {
     const { page, server, assertClean } = await openPage(t, type, front);
-    const graph = await get(server, DependencyGraphSchema, "/api/graph");
-    const around = (path: string, hops: number) =>
-      selectAround(graph, { path, hops }).nodes.map((node) => node.path);
+    const graphWith = (includeTypeOnly: boolean) =>
+      get(server, DependencyGraphSchema, `/api/graph?includeTypeOnly=${includeTypeOnly}`);
+    const graph = await graphWith(false);
+    const fullGraph = await graphWith(true);
+    assert.ok(fullGraph.edges.length > graph.edges.length);
+    const around = (path: string, hops: number, from = graph) =>
+      selectAround(from, { path, hops }).nodes.map((node) => node.path);
     const all = await waitForDrawing(page);
     const path = "src/utils/math.ts";
     const panel = inspector(page);
     const choose = (label: string) => panel.getByLabel("The graph shows").selectOption({ label });
-    const expectAround = async (file: string, hops: number, imports: string) => {
-      const expected = around(file, hops);
+    const expectAround = async (file: string, hops: number, imports: string, from = graph) => {
+      const expected = around(file, hops, from);
       assert.deepEqual(await waitForFiles(page, expected.length), expected);
       await page.getByText(`Within ${imports} of ${file}`).waitFor();
     };
@@ -252,9 +281,10 @@ function defineScenariosFor(type: BrowserType, front: Front): void {
     await expectAround(path, 2, "2 imports");
     const chosen = panel.getByLabel("The graph shows").locator("option:checked");
     assert.equal(await chosen.innerText(), "what is around another file");
+    await page.getByLabel("Type-only imports").check();
+    await expectAround(path, 2, "2 imports", fullGraph);
     await page.getByLabel("Type-only imports").uncheck();
     await expectAround(path, 2, "2 imports");
-    await page.getByLabel("Type-only imports").check();
     const far = graph.nodes
       .map((node) => node.path)
       .find((file) => !around(path, 2).includes(file));
@@ -271,6 +301,193 @@ function defineScenariosFor(type: BrowserType, front: Front): void {
     await waitForFiles(page, graph.nodes.length);
     await page.getByRole("button", { name: "Show all files" }).waitFor({ state: "detached" });
     await waitForDrawing(page);
+    await assertClean();
+  });
+
+  test(`${name}: type-only imports are left out until they are asked for`, LIMIT, async (t) => {
+    const repo = createRepo(t, {
+      "src/a.ts": 'import type { B } from "./b.ts";\nexport type A = B | 1;\n',
+      "src/b.ts":
+        'import type { A } from "./a.ts";\nimport type { Shape } from "./shape";\nexport type B = A | Shape;\n',
+      "src/shape.d.ts": "export interface Shape { size: number }\n",
+      "src/main.ts": 'import "./used.ts";\n',
+      "src/used.ts": "export const used = 1;\n",
+    });
+    buildIndex(repo);
+    const { page, requests, assertClean } = await openPage(t, type, front, { repo });
+    const list = fileList(page);
+    const typeOnly = page.getByLabel("Type-only imports");
+    assert.equal(await typeOnly.isChecked(), false);
+    assert.deepEqual(await waitForFiles(page, 4), [
+      "src/a.ts",
+      "src/b.ts",
+      "src/main.ts",
+      "src/used.ts",
+    ]);
+    await list.getByRole("heading", { name: "No import cycles" }).waitFor();
+    await list.getByText("Type-only imports are not counted").waitFor();
+    await list.getByText("2 without imports (type-only ones not counted)").waitFor();
+    assert.ok(requests.includes("/api/graph?includeTypeOnly=false"), requests.join());
+
+    await typeOnly.check();
+    await waitForFiles(page, 5);
+    await list.getByRole("heading", { name: "Import cycles (1)" }).waitFor();
+    await list.getByText("0 without imports", { exact: true }).waitFor();
+    await list.getByRole("button", { name: "src/shape.d.ts" }).click();
+    const panel = inspector(page);
+    await panel.getByRole("button", { name: /^src\/b\.ts:/ }).waitFor();
+
+    await typeOnly.uncheck();
+    await panel.getByText("It may be hidden because “Type-only imports” is off").waitFor();
+    assert.doesNotMatch(await panel.innerText(), /it is gone|index has changed/);
+    await panel.getByRole("button", { name: "Show type-only imports" }).click();
+    await panel.getByRole("button", { name: /^src\/b\.ts:/ }).waitFor();
+    assert.equal(await typeOnly.isChecked(), true);
+    await waitForDrawing(page);
+    await assertClean();
+  });
+
+  test(`${name}: a repository without files says so`, LIMIT, async (t) => {
+    const repo = createRepo(t, { "README.md": "Nothing here\n" });
+    buildIndex(repo);
+    const { page, requests, assertClean } = await openPage(t, type, front, { repo });
+    await waitForFiles(page, 0);
+    await waitForText(page, "No files are indexed yet.");
+    assert.equal(await page.getByText("No path contains this text").count(), 0);
+    await showView(page, "Search");
+    await waitForText(page, /^Code is found by any of the words/);
+    await showView(page, "Symbols");
+    await waitForText(page, /^The name of one symbol/);
+    assert.equal(await page.getByRole("group", { name: "Examples" }).count(), 0);
+    assert.deepEqual(probesIn(requests), []);
+    await assertClean();
+  });
+
+  test(`${name}: a large repository starts with places to begin at`, LIMIT, async (t) => {
+    const repo = createRepo(t, createLargeRepo());
+    buildIndex(repo);
+    const { page, workers, assertClean } = await openPage(t, type, front, { repo });
+    const start = page.getByRole("region", { name: "Start here" });
+    const block = (title: string) =>
+      start.locator("section").filter({ has: page.getByRole("heading", { name: title }) });
+    const canvas = page.getByRole("img", { name: /^Import graph/ });
+    const unimported = block("Files nothing imports (candidates)").getByRole("button");
+    await start.getByText("105 indexed files, 155 imports between files").waitFor();
+    assert.deepEqual(await unimported.allInnerTexts(), [
+      "packages/core/main.ts",
+      "packages/core/typed.ts",
+    ]);
+    const used = block("Most used files").getByRole("button");
+    assert.equal(await used.count(), 10);
+    assert.equal(await used.first().innerText(), "packages/core/hub.ts");
+    assert.deepEqual(await block("Largest folders").getByRole("button").allInnerTexts(), [
+      "packages/core/",
+      "packages/core-utils/",
+      "packages/web/",
+    ]);
+    // The switch is here too, and changes what is in the lists.
+    await page.getByLabel("Type-only imports").check();
+    await start.getByText("105 indexed files, 156 imports between files").waitFor();
+    assert.deepEqual(await unimported.allInnerTexts(), ["packages/core/main.ts"]);
+    await page.getByLabel("Type-only imports").uncheck();
+    await start.getByText("105 indexed files, 155 imports between files").waitFor();
+
+    // It stays after a reindex, with new numbers.
+    writeRepoFile(repo, "packages/web/new.ts", "export const fresh = 1;\n");
+    const reindex = async () => {
+      await page.getByLabel("Skip embeddings").check();
+      await page.getByRole("button", { name: "Reindex" }).click();
+    };
+    await reindex();
+    await start.getByText("106 indexed files").waitFor();
+    assert.equal(await canvas.count(), 0);
+    assert.deepEqual(workers, [], "nothing has been arranged");
+
+    await start.getByRole("button", { name: "packages/core/", exact: true }).click();
+    assert.equal((await waitForFiles(page, 60)).length, 60);
+    assert.equal(await filterOf(page).inputValue(), "packages/core/");
+    await waitForDrawing(page);
+    assert.equal(workers.length, 1);
+
+    const back = page.getByRole("button", { name: "Start here" });
+    await back.click();
+    await canvas.waitFor({ state: "detached" });
+    assert.equal(await filterOf(page).inputValue(), "");
+    await unimported.first().click();
+    await inspector(page).getByRole("heading", { name: "packages/core/main.ts" }).waitFor();
+    await page.getByText("Within 1 import of packages/core/main.ts").waitFor();
+    assert.deepEqual(await waitForFiles(page, 2), [
+      "packages/core/hub.ts",
+      "packages/core/main.ts",
+    ]);
+    await waitForDrawing(page);
+
+    // Also with a file selected.
+    await back.click();
+    await start.getByRole("button", { name: "Show full graph" }).click();
+    await waitForFiles(page, 106);
+    await waitForDrawing(page);
+    assert.equal(await inspector(page).count(), 0);
+    writeRepoFile(repo, "packages/web/newer.ts", "export const fresher = 1;\n");
+    await reindex();
+    await waitForFiles(page, 107);
+    assert.equal(await start.count(), 0, "the graph stays open");
+    await waitForDrawing(page);
+    await assertClean();
+  });
+
+  test(`${name}: search and symbols show how to ask, with examples`, LIMIT, async (t) => {
+    const { page, requests, assertClean } = await openPage(t, type, front);
+    await waitForDrawing(page);
+    assert.deepEqual(probesIn(requests), [], "nothing is tried before a view is opened");
+    const examples = page.getByRole("group", { name: "Examples" }).filter({ visible: true });
+
+    await showView(page, "Search");
+    await waitForText(page, /^Code is found by any of the words/);
+    await examples.waitFor();
+    const searched = probesIn(requests);
+    assert.ok(searched.length > 0 && searched.length <= 3, searched.join());
+    for (const probe of searched) {
+      assert.match(probe, /^\/api\/search\?q=[^&]+&limit=1&ftsOnly=true$/);
+    }
+    await showView(page, "Symbols");
+    await waitForText(page, /^The name of one symbol/);
+    await examples.waitFor();
+    const named = probesIn(requests).slice(searched.length);
+    assert.ok(named.length > 0 && named.length <= 3, named.join());
+    for (const probe of named) assert.match(probe, /^\/api\/symbols\?q=[^&]+&limit=1$/);
+
+    // Going back and forth asks nothing again. A reindex does, but only in the view that is open.
+    await showView(page, "Search");
+    await examples.waitFor();
+    await showView(page, "Symbols");
+    await examples.waitFor();
+    assert.equal(probesIn(requests).length, searched.length + named.length);
+    await page.getByLabel("Skip embeddings").check();
+    await page.getByRole("button", { name: "Reindex" }).click();
+    await waitForText(page, "No file has changed");
+    const all = [...searched, ...named, ...named];
+    await until(
+      "the examples are looked for again",
+      async () => probesIn(requests),
+      (probes) => probes.length >= all.length,
+    );
+    assert.deepEqual(probesIn(requests), all);
+
+    const chooseFirst = async () => {
+      const example = examples.getByRole("button").first();
+      const text = await example.innerText();
+      await example.click();
+      return text;
+    };
+    const symbol = await chooseFirst();
+    await waitForText(page, /^[1-9]\d* symbols?$/);
+    assert.equal(await page.getByLabel("Name, or how it starts").inputValue(), symbol);
+    await showView(page, "Search");
+    const word = await chooseFirst();
+    await waitForText(page, /^[1-9]\d* places?\. /);
+    assert.equal(await page.getByLabel("Words, identifiers or a question").inputValue(), word);
+    assert.equal(await examples.count(), 0, "they are only for the first search");
     await assertClean();
   });
 

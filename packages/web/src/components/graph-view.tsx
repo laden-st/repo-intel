@@ -1,5 +1,14 @@
 import type { DependencyGraph, ImportCycle } from "@repo-intel/core/contracts";
-import { createMemo, createSignal, For, isPending, latest, onSettled, Show } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  isPending,
+  latest,
+  onSettled,
+  Show,
+} from "solid-js";
 
 import { api } from "../api.ts";
 import { toErrorText } from "../lib/errors.ts";
@@ -18,10 +27,20 @@ import {
   type Part,
 } from "../lib/graph.ts";
 import { count, DRAW_LIMIT, planLayout, type LayoutChoice } from "../lib/layout.ts";
+import {
+  findIsolated,
+  FIRST_VIEW,
+  listIndexed,
+  START_LIMIT,
+  startView,
+  type ViewState,
+} from "../lib/start-screen.ts";
 import { load } from "../load.ts";
+import type { IndexedFiles } from "./examples.tsx";
 import { GraphCanvas, NO_MARKS, type Marks } from "./graph-canvas.tsx";
 import { Inspector, type Impact } from "./inspector.tsx";
 import { PathText, Request, Untrusted } from "./parts.tsx";
+import { describeIsolated, StartView } from "./start-view.tsx";
 
 const FILTER_DELAY_MS = 250;
 /** Rows of the list, and suggestions for the filter. */
@@ -36,8 +55,10 @@ export function GraphView(props: {
   revision: number;
   selected: string | undefined;
   onSelect: (path: string | undefined) => void;
+  /** Says which files are indexed, whenever that has been read again. */
+  onFiles: (files: IndexedFiles) => void;
 }) {
-  const [includeTypeOnly, setIncludeTypeOnly] = createSignal(true);
+  const [includeTypeOnly, setIncludeTypeOnly] = createSignal(false);
   const data = createMemo(
     (): Promise<GraphData> => {
       const typeOnly = includeTypeOnly();
@@ -59,6 +80,7 @@ export function GraphView(props: {
         revision={props.revision}
         selected={props.selected}
         onSelect={props.onSelect}
+        onFiles={props.onFiles}
         includeTypeOnly={includeTypeOnly()}
         onIncludeTypeOnly={setIncludeTypeOnly}
       />
@@ -70,17 +92,12 @@ function isEqualJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-interface ViewState {
-  part: Part;
-  /** The file that was selected when the part was chosen. */
-  path: string | undefined;
-}
-
 function Explorer(props: {
   data: GraphData;
   revision: number;
   selected: string | undefined;
   onSelect: (path: string | undefined) => void;
+  onFiles: (files: IndexedFiles) => void;
   includeTypeOnly: boolean;
   onIncludeTypeOnly: (value: boolean) => void;
 }) {
@@ -92,13 +109,21 @@ function Explorer(props: {
     props.data.graph.nodes.find((candidate) => candidate.path === props.selected),
   );
   // Follows the file that is opened, and can be changed: by typing a filter, and in the inspector.
-  const [view, setView] = createSignal<ViewState>(
-    ({ part: current, path: last }: ViewState = { part: { filter: "" }, path: undefined }) => {
-      const path = node()?.path;
-      return { part: followFile(props.data.graph, path, last, current, DRAW_LIMIT), path };
-    },
-  );
+  const [view, setView] = createSignal<ViewState>((last: ViewState = FIRST_VIEW) => {
+    const { graph } = props.data;
+    const path = node()?.path;
+    const start = startView(graph, path, last);
+    if (start) return start;
+    const next = followFile(graph, path, last.path, last.part, DRAW_LIMIT);
+    return { part: next, path, isOpen: true };
+  });
   const part = createMemo(() => view().part);
+  const indexed = createMemo(() => listIndexed(props.data.graph));
+  const isLarge = () => indexed().length > START_LIMIT;
+  createEffect(
+    () => ({ revision: props.revision, paths: indexed() }),
+    (files) => void props.onFiles(files),
+  );
 
   const shown = createMemo(() => selectPart(props.data.graph, part()));
   const drawn = createMemo(() => fitGraph(shown(), DRAW_LIMIT, part().around?.path));
@@ -108,6 +133,8 @@ function Explorer(props: {
     const visible = new Set(shown().nodes.map(({ path }) => path));
     return props.data.cycles.filter(({ files }) => files.some((path) => visible.has(path)));
   });
+  const isolated = createMemo(() => findIsolated(props.data.graph));
+  const isolatedShown = () => shown().nodes.filter(({ path }) => isolated().has(path)).length;
   const cycleOf = createMemo(() => indexCycles(props.data.cycles));
 
   /** A failure belongs to the inspector. It must not take the graph away. */
@@ -148,11 +175,16 @@ function Explorer(props: {
     props.onSelect(undefined);
   };
   const show = (next: Part): void => {
-    setView((current) => ({ ...current, part: next }));
+    setView((current) => ({ ...current, part: next, isOpen: true }));
     // The inspector is about a file of the graph.
     const { selected } = props;
     if (selected === undefined) return;
     if (!hasFile(selectPart(props.data.graph, next), selected)) props.onSelect(undefined);
+  };
+  const goToStart = (): void => {
+    setFocused(undefined);
+    props.onSelect(undefined);
+    setView(FIRST_VIEW);
   };
   /** The filter goes, since what is around a file is mostly in other directories. */
   const showAround = (path: string, hops: number | undefined): void =>
@@ -173,10 +205,18 @@ function Explorer(props: {
   return (
     <div class="flex h-full min-h-0 flex-col">
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-surface px-4 py-2">
+        <Show when={isLarge() && view().isOpen}>
+          <button type="button" class="button" onClick={goToStart}>
+            Start here
+          </button>
+        </Show>
         <FilterInput
           value={part().filter}
           directories={listDirectories(props.data.graph).slice(0, MAX_ROWS)}
-          onChange={(filter) => show({ ...part(), filter })}
+          onChange={(filter) => {
+            // Spaces are no filter, and must not open all of a large graph.
+            if (view().isOpen || filter.trim() !== "") show({ ...part(), filter });
+          }}
         />
         <Show when={part().around}>
           {(around) => (
@@ -205,50 +245,87 @@ function Explorer(props: {
           />
           Type-only imports
         </label>
-        <fieldset class="flex items-center gap-3">
-          <legend class="sr-only">Layout</legend>
-          <label class="flex items-center gap-1.5">
-            <input
-              type="radio"
-              name="layout"
-              checked={choice() === "layered"}
-              onChange={() => setChoice("layered")}
-            />
-            Layers (ELK)
-          </label>
-          <label class="flex items-center gap-1.5">
-            <input
-              type="radio"
-              name="layout"
-              checked={choice() === "force"}
-              onChange={() => setChoice("force")}
-            />
-            Force (cose)
-          </label>
-        </fieldset>
-        <Show when={plan().kind !== "none" && plan().notice}>
+        <Show when={view().isOpen}>
+          <fieldset class="flex items-center gap-3">
+            <legend class="sr-only">Layout</legend>
+            <label class="flex items-center gap-1.5">
+              <input
+                type="radio"
+                name="layout"
+                checked={choice() === "layered"}
+                onChange={() => setChoice("layered")}
+              />
+              Layers (ELK)
+            </label>
+            <label class="flex items-center gap-1.5">
+              <input
+                type="radio"
+                name="layout"
+                checked={choice() === "force"}
+                onChange={() => setChoice("force")}
+              />
+              Force (cose)
+            </label>
+          </fieldset>
+        </Show>
+        <Show when={view().isOpen && plan().kind !== "none" && plan().notice}>
           {(notice) => <p class="max-w-prose text-muted">{notice()}</p>}
         </Show>
       </div>
       <div class="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(20rem,1fr)_auto] overflow-y-auto lg:grid-cols-[16rem_minmax(0,1fr)_auto] lg:grid-rows-1 lg:overflow-hidden">
-        <nav
-          aria-label="Files of the graph"
-          class="order-2 flex flex-col gap-4 border-line p-3 lg:order-none lg:min-h-0 lg:overflow-y-auto lg:border-r"
+        <Show
+          when={view().isOpen}
+          fallback={
+            <div class="lg:col-span-2 lg:min-h-0 lg:overflow-y-auto">
+              <StartView
+                graph={props.data.graph}
+                includeTypeOnly={props.includeTypeOnly}
+                isolated={isolated().size}
+                plan={plan()}
+                onOpenFile={select}
+                onOpenFolder={(folder) => show({ filter: folder })}
+                onOpenAll={() => show({ filter: "" })}
+              />
+            </div>
+          }
         >
-          <CycleList cycles={cycles()} focused={focused()} onFocus={focus} />
-          <FileList graph={shown()} selected={props.selected} onSelect={select} />
-        </nav>
-        <div class="relative min-h-0 bg-surface">
-          <GraphCanvas drawing={drawing()} plan={plan()} marks={marks()} onSelect={select} />
-          <Show
-            when={plan().kind === "none"}
-            fallback={<Legend isImpactShown={node() !== undefined} />}
+          <nav
+            aria-label="Files of the graph"
+            class="order-2 flex flex-col gap-4 border-line p-3 lg:order-none lg:min-h-0 lg:overflow-y-auto lg:border-r"
           >
-            <p class="absolute inset-0 m-auto h-fit max-w-md p-4 text-center">{plan().notice}</p>
-          </Show>
-        </div>
+            <CycleList
+              cycles={cycles()}
+              includeTypeOnly={props.includeTypeOnly}
+              focused={focused()}
+              onFocus={focus}
+            />
+            <FileList
+              graph={shown()}
+              isNothingIndexed={indexed().length === 0}
+              isolated={describeIsolated(isolatedShown(), props.includeTypeOnly)}
+              selected={props.selected}
+              onSelect={select}
+            />
+          </nav>
+          <div class="relative min-h-0 bg-surface">
+            <GraphCanvas drawing={drawing()} plan={plan()} marks={marks()} onSelect={select} />
+            <Show
+              when={plan().kind === "none"}
+              fallback={<Legend isImpactShown={node() !== undefined} />}
+            >
+              <p class="absolute inset-0 m-auto h-fit max-w-md p-4 text-center">{plan().notice}</p>
+            </Show>
+          </div>
+        </Show>
         <Show when={missing()}>
-          {(path) => <Missing path={path()} onClose={() => select(undefined)} />}
+          {(path) => (
+            <Missing
+              path={path()}
+              includeTypeOnly={props.includeTypeOnly}
+              onIncludeTypeOnly={() => props.onIncludeTypeOnly(true)}
+              onClose={() => select(undefined)}
+            />
+          )}
         </Show>
         <Show when={node()}>
           {(file) => (
@@ -282,7 +359,12 @@ function Explorer(props: {
   );
 }
 
-function Missing(props: { path: string; onClose: () => void }) {
+function Missing(props: {
+  path: string;
+  includeTypeOnly: boolean;
+  onIncludeTypeOnly: () => void;
+  onClose: () => void;
+}) {
   return (
     <aside
       aria-label="Selected file"
@@ -292,9 +374,19 @@ function Missing(props: { path: string; onClose: () => void }) {
         <span class="font-mono text-[13px] break-all">
           <PathText path={props.path} />
         </span>{" "}
-        is not in this graph. Either it is gone, or the index has changed since the page read it. In
-        that case, load the page again.
+        <Show
+          when={props.includeTypeOnly}
+          fallback="is not in this graph. It may be hidden because “Type-only imports” is off: a file that is not indexed only appears with the imports that lead to it."
+        >
+          is not in this graph. Either it is gone, or the index has changed since the page read it.
+          In that case, load the page again.
+        </Show>
       </p>
+      <Show when={!props.includeTypeOnly}>
+        <button type="button" class="button" onClick={() => props.onIncludeTypeOnly()}>
+          Show type-only imports
+        </button>
+      </Show>
       <button type="button" class="button" onClick={() => props.onClose()}>
         Close
       </button>
@@ -340,6 +432,7 @@ function FilterInput(props: {
 
 function CycleList(props: {
   cycles: readonly ImportCycle[];
+  includeTypeOnly: boolean;
   focused: ImportCycle | undefined;
   onFocus: (cycle: ImportCycle) => void;
 }) {
@@ -348,6 +441,9 @@ function CycleList(props: {
       <h2 class="heading">
         {props.cycles.length === 0 ? "No import cycles" : `Import cycles (${props.cycles.length})`}
       </h2>
+      <Show when={!props.includeTypeOnly}>
+        <p class="text-muted">Type-only imports are not counted</p>
+      </Show>
       <ul class="mt-1 flex flex-col gap-1">
         <For each={props.cycles.slice(0, MAX_ROWS)} keyed={({ files }) => files.join("\n")}>
           {(cycle) => (
@@ -380,6 +476,10 @@ function describeCycle({ files }: ImportCycle): string {
 /** The graph as text: for the keyboard, for screen readers and for a graph that is too large to draw. */
 function FileList(props: {
   graph: DependencyGraph;
+  /** In the whole repository. */
+  isNothingIndexed: boolean;
+  /** How many of the files have no imports. */
+  isolated: string;
   selected: string | undefined;
   onSelect: (path: string) => void;
 }) {
@@ -391,10 +491,15 @@ function FileList(props: {
     <section>
       <h2 class="heading">Files ({props.graph.nodes.length})</h2>
       <Show when={props.graph.nodes.length === 0}>
-        <p class="text-muted">No path contains this text</p>
+        <p class="text-muted">
+          {props.isNothingIndexed ? "No files are indexed yet." : "No path contains this text"}
+        </p>
       </Show>
       <Show when={others() > 0}>
         <p class="text-muted">{others()} of them not indexed</p>
+      </Show>
+      <Show when={props.graph.nodes.length > 0}>
+        <p class="text-muted">{props.isolated}</p>
       </Show>
       <ul class="mt-1 flex flex-col">
         <For each={props.graph.nodes.slice(0, MAX_ROWS)} keyed={({ path }) => path}>

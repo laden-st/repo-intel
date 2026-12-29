@@ -3,6 +3,7 @@ import { createMemo, createSignal, For, isPending, Show } from "solid-js";
 
 import { api, type SearchRequest } from "../api.ts";
 import { load } from "../load.ts";
+import { Hint, type IndexedFiles } from "./examples.tsx";
 import { Badge, Code, PathLink, Request, toLines, Untrusted } from "./parts.tsx";
 
 const LIMITS = [10, 25, 50, 100];
@@ -12,7 +13,17 @@ const FOUND_BY = {
   both: "Found by its words and by its meaning",
 };
 
-export function SearchView(props: { revision: number; onOpen: (path: string) => void }) {
+/** An example is only looked for by its words, since anything else can load the language model. */
+const hasHit = async (query: string, signal: AbortSignal): Promise<boolean> =>
+  (await api.search({ query, ftsOnly: true, limit: 1 }, signal)).hits.length > 0;
+
+export function SearchView(props: {
+  revision: number;
+  isShown: boolean;
+  files: IndexedFiles | undefined;
+  onOpen: (path: string) => void;
+}) {
+  let input!: HTMLInputElement;
   const [wanted, setWanted] = createSignal<SearchRequest>();
   const result = createMemo(() => {
     const request = wanted();
@@ -31,6 +42,10 @@ export function SearchView(props: { revision: number; onOpen: (path: string) => 
       ftsOnly: form.has("ftsOnly"),
     });
   };
+  const choose = (query: string): void => {
+    input.value = query;
+    input.form?.requestSubmit();
+  };
 
   return (
     <div class="mx-auto max-w-5xl p-4">
@@ -38,6 +53,7 @@ export function SearchView(props: { revision: number; onOpen: (path: string) => 
         <label class="flex min-w-72 flex-1 flex-col gap-1">
           Words, identifiers or a question
           <input
+            ref={(element) => (input = element)}
             class="input"
             type="search"
             name="query"
@@ -76,7 +92,24 @@ export function SearchView(props: { revision: number; onOpen: (path: string) => 
       </form>
       <Request waiting="Searching…">
         <div class={["mt-4", { "opacity-60": isPending(() => result()) }]}>
-          <Show when={result()}>{(found) => <Hits result={found()} onOpen={props.onOpen} />}</Show>
+          <Show
+            when={result()}
+            fallback={
+              <Hint
+                isShown={props.isShown}
+                files={props.files}
+                hasResult={hasHit}
+                onChoose={choose}
+              >
+                Code is found by any of the words, in names, paths and text, and by its meaning if
+                the index has embeddings. An identifier such as getUserName is also found by its
+                parts, and from 3 letters on, the beginning of a word is enough. Upper and lower
+                case are the same. Quotes and operators have no meaning.
+              </Hint>
+            }
+          >
+            {(found) => <Hits result={found()} onOpen={props.onOpen} />}
+          </Show>
         </div>
       </Request>
     </div>

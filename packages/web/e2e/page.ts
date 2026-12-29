@@ -37,6 +37,8 @@ export interface OpenedPage {
   server: RunningServer;
   /** Addresses of the workers that the page has started. Firefox names them as the page did. */
   workers: string[];
+  /** What the page has asked the API for, in order, as `/api/search?q=…`. */
+  requests: string[];
   /** Fails if anything has gone wrong in the page, or if it has asked another host. */
   assertClean(): Promise<void>;
 }
@@ -67,6 +69,7 @@ export async function openPage(
 
   const problems: string[] = [];
   const workers: string[] = [];
+  const requests: string[] = [];
   page.on("pageerror", (error) => problems.push(`exception: ${error.message}`));
   page.on("crash", () => problems.push("the page has crashed"));
   page.on("console", (message) => {
@@ -78,6 +81,8 @@ export async function openPage(
   });
   page.on("request", (request) => {
     if (!request.url().startsWith(`${origin}/`)) problems.push(`request: ${request.url()}`);
+    const { pathname, search } = new URL(request.url());
+    if (pathname.startsWith("/api/")) requests.push(`${pathname}${search}`);
   });
   page.on("worker", (worker) => workers.push(worker.url()));
   await page.addInitScript(() => {
@@ -101,6 +106,7 @@ export async function openPage(
     repo,
     server,
     workers,
+    requests,
     async assertClean() {
       const { refused, pwned } = await page.evaluate(() => ({
         refused: window.refused,

@@ -2,12 +2,23 @@ import type { CodeSymbol } from "@repo-intel/core/contracts";
 import { createMemo, createSignal, For, isPending, Show } from "solid-js";
 
 import { api } from "../api.ts";
+import { toSymbolName } from "../lib/examples.ts";
 import { load } from "../load.ts";
+import { Hint, type IndexedFiles } from "./examples.tsx";
 import { Badge, PathLink, Request, toLines, Untrusted } from "./parts.tsx";
 
 const LIMITS = [50, 100, 250, 500];
 
-export function SymbolsView(props: { revision: number; onOpen: (path: string) => void }) {
+const hasSymbol = async (query: string, signal: AbortSignal): Promise<boolean> =>
+  (await api.symbols(query, 1, signal)).length > 0;
+
+export function SymbolsView(props: {
+  revision: number;
+  isShown: boolean;
+  files: IndexedFiles | undefined;
+  onOpen: (path: string) => void;
+}) {
+  let input!: HTMLInputElement;
   const [wanted, setWanted] = createSignal<{ query: string; limit: number }>();
   const symbols = createMemo(() => {
     const request = wanted();
@@ -21,6 +32,10 @@ export function SymbolsView(props: { revision: number; onOpen: (path: string) =>
     const query = String(form.get("query") ?? "").trim();
     setWanted({ query, limit: Number(form.get("limit")) });
   };
+  const choose = (query: string): void => {
+    input.value = query;
+    input.form?.requestSubmit();
+  };
 
   return (
     <div class="mx-auto max-w-5xl p-4">
@@ -28,6 +43,7 @@ export function SymbolsView(props: { revision: number; onOpen: (path: string) =>
         <label class="flex min-w-72 flex-1 flex-col gap-1">
           Name, or how it starts
           <input
+            ref={(element) => (input = element)}
             class="input font-mono"
             type="search"
             name="query"
@@ -49,7 +65,22 @@ export function SymbolsView(props: { revision: number; onOpen: (path: string) =>
       </form>
       <Request waiting="Searching…">
         <div class={["mt-4", { "opacity-60": isPending(() => symbols()) }]}>
-          <Show when={symbols()}>
+          <Show
+            when={symbols()}
+            fallback={
+              <Hint
+                isShown={props.isShown}
+                files={props.files}
+                toQuery={toSymbolName}
+                hasResult={hasSymbol}
+                onChoose={choose}
+              >
+                The name of one symbol, such as a function, a class or a type, or how it starts:
+                getUser finds getUserName, but UserName does not. Upper and lower case are the same
+                for the letters A to Z.
+              </Hint>
+            }
+          >
             {(found) => (
               <>
                 <p role="status" class="text-muted">
