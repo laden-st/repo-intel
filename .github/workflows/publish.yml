@@ -1,0 +1,156 @@
+# Hands a version to npm and drafts its release on GitHub. Nothing is public until the owner approves both (ADR 48).
+# npm trusts this file by its name, so another name needs another setting on npmjs.com.
+# Actions are pinned by commit, because a tag can be moved. The comment names the release of each commit.
+name: Publish
+
+# Nothing else may start it: with `workflow_call` or `workflow_dispatch`, npm can see the name of another workflow.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 26.15.1
+  # The first one with `npm stage publish`.
+  MIN_NPM_VERSION: 11.15.0
+  TAG: ${{ github.ref_name }}
+
+defaults:
+  run:
+    # Unlike the default, it also fails if a command in front of a pipe does.
+    shell: bash
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # With all branches, to see whether the commit is on `main`.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # No cache here: what other runs have left in it must not get into a release.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - name: Check the tag and the versions of Node.js and npm
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a tag of a release"; exit 1; }
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::The commit is not on main"; exit 1; }
+          printf '%s\n' "$NODE_VERSION" "$(node -p process.versions.node)" | sort --version-sort --check
+          printf '%s\n' "$MIN_NPM_VERSION" "$(npm --version)" | sort --version-sort --check
+      - name: Check the version and take the release notes from the changelog
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          node --input-type=module - > "$RUNNER_TEMP/release/release-notes.md" <<'EOF'
+          import { readFileSync } from "node:fs";
+          import { VERSION } from "./packages/core/src/version.ts";
+
+          const { TAG, GITHUB_REPOSITORY } = process.env;
+          const repository = `https://github.com/${GITHUB_REPOSITORY}`;
+          if (TAG !== `v${VERSION}`) throw new Error(`The tag is ${TAG}, but version.ts has ${VERSION}`);
+
+          const changelog = readFileSync("CHANGELOG.md", "utf8");
+          const link = `[${VERSION}]: ${repository}/releases/tag/${TAG}`;
+          if (!changelog.split("\n").includes(link)) throw new Error(`CHANGELOG.md has no line "${link}"`);
+          const section = changelog
+            .split(/^(?=## |\[[^\]]+\]: )/m)
+            .find((part) => part.startsWith(`## [${VERSION}] - `));
+          const text = section?.slice(section.indexOf("\n")).trim();
+          if (!text) throw new Error(`CHANGELOG.md has no section "## [${VERSION}] - <date>", or it is empty`);
+
+          const notes = text
+            // GitHub shows a line break in a release as one, so wrapped lines are joined.
+            .replaceAll(/(?<!\n)\n(?![\n#|>]| *(?:[-*+]|\d+\.) ) */g, " ")
+            // Paths lead nowhere in a release.
+            .replaceAll(/\]\((?!#|[a-z]+:)/g, `](${repository}/blob/${TAG}/`);
+          console.log(`${notes}
+
+          ---
+
+          To check the download, run \`sha256sum -c SHA256SUMS.txt\` in its directory (on macOS \`shasum -a 256 -c SHA256SUMS.txt\`). To install it: \`npm install --global --ignore-scripts ./laden-st-repo-intel-${VERSION}.tgz\`.`);
+          EOF
+      # It tells whether a link was followed out of a repository. Without it, that test fails in CI.
+      - name: Install strace
+        run: sudo apt-get update && sudo apt-get install --yes strace
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit
+      - run: pnpm typecheck
+      - run: pnpm lint
+      # Like `pnpm test`, but a package that fails does not keep the others from running. The step fails all the same.
+      - run: pnpm -r --no-bail run test
+      # Builds dist/npm, which is packed below.
+      - run: pnpm test:package
+      - name: Pack
+        run: |
+          (cd dist/npm && pnpm pack --pack-destination "$RUNNER_TEMP/release")
+          cd "$RUNNER_TEMP/release"
+          sha256sum "laden-st-repo-intel-${TAG#v}.tgz" | tee SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that can sign in to npm. It runs no code of this repository and of no dependency.
+  stage:
+    name: Stage on npm
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Without `registry-url`, which writes a line for a token into .npmrc. There is none: npm signs in with OIDC.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Check the package and the version of npm
+        working-directory: release
+        run: |
+          sha256sum --check --strict SHA256SUMS.txt
+          printf '%s\n' "$MIN_NPM_VERSION" "$(npm --version)" | sort --version-sort --check
+      # npm adds the provenance by itself. The log has the id for `npm stage approve`.
+      - name: Stage
+        working-directory: release
+        run: npm stage publish "./laden-st-repo-intel-${TAG#v}.tgz" --access public
+
+  release:
+    name: Draft the release on GitHub
+    needs: stage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Check the package
+        working-directory: release
+        run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Draft
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG"
+          --notes-file release-notes.md "laden-st-repo-intel-${TAG#v}.tgz" SHA256SUMS.txt
