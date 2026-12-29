@@ -547,6 +547,7 @@
   is not drawn. `cose` can be chosen for up to 300 files; it runs a few steps per frame and stops after 8 s. Selecting
   a file only changes classes and never starts a layout. A layout that is out of date is stopped by ending the worker, but
   not before the worker has answered once.
+- **Since 2026-12-29,** a repository with more than 100 indexed files starts without a graph, and type-only imports are left out until the user asks for them (see 47). The limits here are the same.
 - **Why:** measured with Node.js on a Ryzen 5 3550H, for graphs with 2.4 imports per file:
 
   | Files | ELK   | ELK, quick | `cose`, 1000 steps |
@@ -713,6 +714,7 @@
   there already, and stack traces stay readable. Without an explicit `rootDir` it wrote next to the sources.
 - **`private: true`** was in this manifest so that nobody published by mistake. It was taken out on 2026-12-28 to prepare the release of 0.1.0; `publishConfig.access: "public"` stays.
   The manifests at the root and in `packages/*` keep `private: true`, since none of them is meant for npm.
+- **How it gets to npm:** 0.1.0 was published by hand; the plan for the next versions is in 48.
 - **Rejected alternatives:** a bundler for the code of Node.js, which would have to leave out three native libraries and
   `child.ts`; the root as the package, with a second list of all dependencies; `bundledDependencies`, which would put packages into
   `node_modules` of the package.
@@ -775,6 +777,7 @@
 - **Decision:** the page keeps the files within k imports of one file, with k from 1 to 4: those that it reaches by its imports, and those that
   reach it. The way never turns around. All imports between these files are drawn. It is worked out in the page (`selectAround()`), which has the whole
   graph already, so the API did not change.
+- **Since 2026-12-29,** it is also how a file is opened from the start screen, with k = 1 (see 47).
 - **With the other controls:** choosing it clears the path filter, which afterwards applies to what is around the file. Selecting another
   file in it changes nothing, so that the picture stays; a file that is not drawn there takes over with the same distance when it is opened. Nothing is faded meanwhile.
 - **Why:** in a graph of 1000 files, one file and what it has to do with others cannot be found by looking. A directory as the filter cuts off exactly
@@ -884,3 +887,33 @@
 - **Rejected alternatives:** `husky` and `lint-staged`, two dependencies for one line of shell; to format in the hook and add the result to the commit, which would also add what someone left out of it on purpose;
   type checks and tests, which take too long for every commit and run in CI.
 - **Trade-off:** the files in the working tree are checked, not what is staged. They differ if only a part of a file is added, and then only CI sees it. `git commit --no-verify` goes around the hook. `core.hooksPath` replaces `.git/hooks`.
+
+## 47. The page starts with what matters, and shows how to ask
+
+This changes what the page shows first (see 33 and 41). The limits for drawing and the way around a file stay as they are there.
+
+- **Type-only imports are off in the page.** One switch, `includeTypeOnly`, is for the graph, the cycles and the inspector, and starts as `false`. The page has always sent it with each request, so no contract changed: `/api/graph`, `/api/deps`, `/api/dependents`
+  and `/api/impact`, the commands and MCP still count these imports by default, and cycles still do not (see 13).
+- **What that hides is said:** the counter of files without imports and the list of cycles name it. A selected file that is not in the graph gets a message and the button "Show type-only imports". Only files that are not indexed can disappear like that, since every
+  indexed file is in the graph.
+- **Start here:** with more than 100 indexed files, the page shows three lists of 10 rows at most instead of the graph, and ELK does not run: files that nothing imports, the most used files, and the largest folders. A file opens the graph with what is within 1 import of it, a folder becomes the
+  filter, and "Show full graph" is disabled above 2000 files or 4000 imports. An open graph stays open until the user goes back.
+- **The first list is a guess,** and says so. Tests, `*.config.*` and the directories `test`, `tests`, `__tests__`, `e2e` and `scripts` are left out, because nothing imports them anyway.
+- **Folders:** one that holds at least 80 % of the files makes way for those in it, as often as needed, if these hold at least half of its files. Otherwise a monorepo would only have `packages/`.
+- **Examples in Search and Symbols:** the page makes up to 3 queries of the names of files that it knows from the graph, and keeps those that have a result. It asks when the view is opened, and again only after a reindex. Search is asked with `ftsOnly=true&limit=1`, since anything else can
+  load the embedding model.
+- **Why:** types are erased, and with them the graph had more lines and cycles that do not exist at runtime. A graph of hundreds of files takes seconds and answers no question. An empty search form does not say that any word is enough, or that a symbol is found by its beginning.
+- **Rejected alternatives:** other defaults in the API, which would change the answers for everyone who uses it; a switch for the graph and another for the inspector; 2 imports around a file, which can be most of the repository if many import it; a route or a field of the API for examples; fixed
+  examples, which would mostly find nothing.
+- **Trade-off:** the inspector and `repo-intel impact` can give different numbers for the same file until the box is ticked. The filter looks for a part of the path, so the folder `src/` also brings `examples/x/src/`. Up to 3 requests are made that nobody has asked for. A click on an example is an
+  ordinary search, which can load the model.
+
+## 48. Releases are staged by GitHub Actions, and published by the owner
+
+- **Decision (2026-12-29), not built yet:** a workflow `publish.yml` builds and tests the package and hands it to npm with `npm stage publish`. It signs in with trusted publishing (OIDC), so there is no token. The version becomes public only when the owner approves it with a second factor, on npmjs.com or with
+  `npm stage approve`. The same workflow makes the release on GitHub with `--draft`, and the owner publishes that too.
+- **The setting on npmjs.com** (Trusted Publisher) only allows `npm stage publish`. It is made on the day of the release, because it expires if the first successful publication does not follow within 2 days. npm does not check it when it is saved, so a mistake shows only in the workflow.
+- **Why:** 0.1.0 was published by hand from this machine. Now what is published comes from a commit that anybody can look up, and still nothing becomes public without a yes of the owner, which the approval is.
+- **What it needs:** npm 11.15.0 or newer; Node.js 26.15.1 brings 11.21.3. `id-token: write` in the workflow, the exact name of its file on npmjs.com, and the second factor for the account.
+- **Rejected alternatives:** `npm publish` in the workflow, where a tag is enough to make a version public; a GitHub Environment with an approval, a second one for the same step; a trial version `0.2.0-rc.1`, which would stay on npm for good; a token of npm as a secret.
+- **Trade-off:** the first time that all of this runs is the release of 0.2.0. If the setting is wrong, it has to be deleted and made again, because it cannot be changed. From the documentation of npm it is not clear whether staging alone counts as the first successful publication, or only the approval, so both should happen on the same day.

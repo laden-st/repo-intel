@@ -7,7 +7,9 @@ Where the work stands, so that any session can go on from here. Decisions belong
 and M5, the acceptance (`3758c2e`, 2026-12-27). After them came the order of imports (`bd0837d`), more lint rules (`aa7504e`, ADR 45), `--version` (`fe3f744`), and on top of that `oxlint` and `oxfmt`
 before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metadata of the package (ADR 38). Version 0.1.0 was released on 2026-12-28. What has not been checked is in [Before a release](#before-a-release).
 
-The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there. Everything passed in the last run, for `d39408c`; see [What CI has shown](#what-ci-has-shown).
+**In work:** 0.2.0. Step A, the web UI, is in `141d362`; step B, the documentation, is written and waits for the owner. What comes next is in [To publish 0.2.0](#to-publish-020).
+
+The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there. In the last run, for `141d362`, everything passed except for macOS, for which GitHub had no machine; see [What CI has shown](#what-ci-has-shown).
 
 **Released:** 0.1.0, on 2026-12-28, from `d39408c` with the tag `v0.1.0`: on [GitHub](https://github.com/laden-st/repo-intel/releases/tag/v0.1.0) and on
 [npm](https://www.npmjs.com/package/@laden-st/repo-intel), where `latest` is `0.1.0`. What was done for it, and what is still open, is in [To publish 0.1.0](#to-publish-010).
@@ -426,10 +428,10 @@ what is "not verified" there can be settled here.
 
 | What                               | State                                                                                                                                                                                             |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`@laden-st/repo-intel` on npm**  | Done: 0.1.0 is there since 2026-12-28, see [below](#to-publish-010). Open: a workflow that publishes the next versions                                                                            |
+| **`@laden-st/repo-intel` on npm**  | Done: 0.1.0 is there since 2026-12-28, see [below](#to-publish-010). Open: a workflow for the next versions (ADR 48)                                                                              |
 | A real language model              | `explain_with_llm` worked with DeepSeek, see [below](#what-was-tried-by-hand). Open: other services, errors of a real one, long answers, a call from Claude Code                                  |
 | The documentation                  | Done and pushed in `912dc83`. The README of the package links to the guides on `main`, and they are there                                                                                         |
-| CI on GitHub                       | All five checks pass, see [below](#what-ci-has-shown). One test of `watch` can still fail on a busy machine. `actionlint` was never run                                                           |
+| CI on GitHub                       | All five checks pass for `99219b8`; for `141d362`, macOS has not run yet, see [below](#what-ci-has-shown). One test of `watch` can still fail on a busy machine. `actionlint` was never run       |
 | Reports of vulnerabilities         | Private vulnerability reporting is on since 2026-12-28, and `README.md` links to the form. There is no `SECURITY.md`. Nobody has sent a report to try it                                          |
 | macOS                              | Its tests pass in CI. Open: `watch` for long or in a large repository; names that differ in case; links to a network path                                                                         |
 | Firefox on Linux                   | `page.goto` hung in 2 of 56 scenarios with `serve --ui`, nobody knows why, see [below](#what-ci-has-shown)                                                                                        |
@@ -458,7 +460,31 @@ Still open:
 
 - An installation from the registry on Linux and macOS, with pnpm, and into a project.
 - `serve`, `mcp` and the model with the package from the registry. The trials of them below used a package that was built from `912dc83`.
-- Trusted publishing from GitHub Actions (OIDC), which the owner wants for the next versions. There is no workflow for it: `.github/workflows` has only `ci.yml`, and 0.1.0 was published by hand.
+- Trusted publishing from GitHub Actions (OIDC), which the owner wants for the next versions. There is no workflow for it: `.github/workflows` has only `ci.yml`, and 0.1.0 was published by hand. The plan is in ADR 48.
+
+After the release, `99219b8` (2026-12-29) brought this file and the guides up to date.
+
+### To publish 0.2.0
+
+Every commit, push, tag and publication needs its own yes of the owner.
+
+| Step                                             | State                                                                                                                         |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| **A:** web UI (ADR 47)                           | Pushed as `141d362` on 2026-12-29. In CI, macOS is missing                                                                    |
+| **B:** READMEs, guides, ADR 47 and 48, this file | Written on 2026-12-29, not committed                                                                                          |
+| **C:** `.github/workflows/publish.yml`           | Not started. The design is in ADR 48                                                                                          |
+| **D:** the release                               | Not started: `VERSION` and the documentation to 0.2.0, `CHANGELOG.md`, the setting on npmjs.com, the staged release, approval |
+
+**Step A** changed 12 files, all in `packages/web`: type-only imports are off by default, more than 100 indexed files begin with "Start here", and Search and Symbols have examples. On Windows 10, `pnpm typecheck`, `pnpm lint` and `pnpm build` ended with exit 0, and the tests had 417 pass, 0 fail,
+36 skipped. The browsers had 72 of 72, 12 scenarios with 2 ways to serve in each of three. Those of Firefox ran with a copy of the browser, because it does not start from its usual place inside of the Claude app (see [M2](#m2-done)), so `pnpm e2e` as one command was not green here. In CI it was.
+
+- **The documentation is ahead of npm:** the READMEs and the guides on `main` describe the page of 0.2.0 as soon as step B is pushed, while npm still has 0.1.0, whose README links to them.
+- **Known, and no reason to wait:**
+  - `isSameIndex()` in `examples.tsx` compares lists of paths that are joined with line breaks. A name with a line break in it, which Windows does not allow, could make two different lists look the same. Then the examples would not be looked for again.
+  - The filter looks for a part of the path, so a folder of "Start here" can bring files of other folders (ADR 47).
+  - The browser tests run the built page only. An error that only the development build of Solid reports is not seen there; one of this kind was found by hand and fixed in step A.
+- **Not tried:** the start screen in a real large repository, only with up to 2600 generated files; the examples with real embeddings.
+- **`hono` 5.0.6** is out, and 5.0.5 is installed. There is no hurry: neither `trailingSlash` nor `etag`, which it fixes, is used here, and `pnpm audit` knows no vulnerability.
 
 ### What was tried by hand
 
@@ -486,8 +512,13 @@ Other programs ran at the same time, so the times only show the order of magnitu
 
 ### What CI has shown
 
-The last run is [52287158135](https://github.com/laden-st/repo-intel/actions/runs/52287158135) of 2026-12-28, for `d39408c`, with Node.js 26.15.1. All five checks passed, the one on macOS at the second attempt: for the first, GitHub had no machine. It was the same in the run before it,
-[52270003315](https://github.com/laden-st/repo-intel/actions/runs/52270003315) for `912dc83`. The first green one was [52254218460](https://github.com/laden-st/repo-intel/actions/runs/52254218460) for `75d7c79`. All three had these numbers:
+The last run is [52497896694](https://github.com/laden-st/repo-intel/actions/runs/52497896694) of 2026-12-29, for `141d362`. It counts as failed: GitHub had no machine for macOS within 15 minutes and cancelled that check before its first step. Nobody has started it again yet. The other four passed: Linux with 443 tests,
+0 failed and 10 skipped, Windows with 417, 0 and 36, all 72 scenarios in the browsers, and `pnpm audit`. Compared with the table below, there are 13 more tests in web and 4 more scenarios. So **nothing of step A has been tested on macOS.**
+
+The run before it, [52489610267](https://github.com/laden-st/repo-intel/actions/runs/52489610267) for `99219b8`, passed with the numbers of the table, macOS at the second attempt for the same reason.
+
+The run for the release is [52287158135](https://github.com/laden-st/repo-intel/actions/runs/52287158135) of 2026-12-28, for `d39408c`, with Node.js 26.15.1. All five checks passed, the one on macOS at the second attempt: for the first, GitHub had no machine. It was the same in the run before it,
+[52270003315](https://github.com/laden-st/repo-intel/actions/runs/52270003315) for `912dc83`. The first green one was [52254218460](https://github.com/laden-st/repo-intel/actions/runs/52254218460) for `75d7c79`. All these had the same numbers:
 
 | Check                                                              | Linux (Ubuntu 26.04)                                   | Windows (Server 2025)                                  | macOS 26 (arm64)                                       |
 | ------------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------ |
@@ -585,6 +616,7 @@ command on. No agents otherwise.
 | ------- | ------------------------------ | -------------------------------------------------------------------------------------- |
 | settled | Will there be a GitHub remote? | Yes, a public one since 2026-12-27, see [What CI has shown](#what-ci-has-shown)        |
 | settled | When is the package published? | 0.1.0 on 2026-12-28, see [To publish 0.1.0](#to-publish-010). The next one needs a yes |
+| settled | How is 0.2.0 published?        | Staged by a workflow and approved by the owner (ADR 48)                                |
 
 ## Open risks
 

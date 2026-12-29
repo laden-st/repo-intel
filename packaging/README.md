@@ -7,13 +7,35 @@ cycles, and what a change can affect.
 **Full User Guide:** [English](https://github.com/laden-st/repo-intel/blob/main/docs/GUIDE.md) |
 [Русский](https://github.com/laden-st/repo-intel/blob/main/docs/GUIDE.ru.md)
 
-## Installation
+## Quick start
 
 Needs Node.js 26.15.1 or newer, and about 500 MB for its dependencies.
 
 ```sh
+node -v                                      # must print v26.15.1 or newer
 npm install --global --ignore-scripts @laden-st/repo-intel
+cd /home/me/shop                             # your repository
+repo-intel index                             # the first time, it downloads a model of about 23 MB
+repo-intel serve --ui                        # http://127.0.0.1:4783, until Ctrl+C
 ```
+
+To connect Claude Code, run this in the same directory, with the absolute path of your repository:
+
+```sh
+claude mcp add --transport stdio repo-intel -- repo-intel mcp --repo /home/me/shop
+```
+
+On Windows, `repo-intel` and this Node.js have to be in the `PATH` of Claude Code; if not, see
+[Windows](https://github.com/laden-st/repo-intel/blob/main/docs/GUIDE.md#windows) in the guide. `repo-intel --help` lists everything
+else, such as `search`, `impact`, `watch` and `diff`. `--repo <path>` names another repository than the current directory.
+
+## What it is not
+
+- **No call graph and no type checker.** It knows which file imports which names, not who calls a function.
+- **Only TypeScript and JavaScript,** and one repository for each index.
+- **No service for a team.** The server is for this machine only and has no login.
+
+## Installation
 
 Without `--global`, or with `pnpm add --ignore-scripts @laden-st/repo-intel`, it goes into a project. Run it there with
 `npx repo-intel` (npm) or `pnpm exec repo-intel` (pnpm).
@@ -23,17 +45,9 @@ Without `--global`, or with `pnpm add --ignore-scripts @laden-st/repo-intel`, it
 - **The command is called `repo-intel`.** `@metaframelabs/repo-intelligence` and `@ekaone/repo-intel` are other projects that install a
   command of the same name, so only one of the three can be installed globally.
 
-## Quick start
+## Other MCP clients
 
-```sh
-repo-intel --version
-repo-intel index --repo <path>              # scan, then embed what is new
-repo-intel search "user name" --repo <path>
-repo-intel serve --ui --repo <path>         # http://127.0.0.1:4783, until Ctrl+C
-repo-intel --help                           # everything else, such as watch, diff and impact
-```
-
-An MCP client is typically configured like this, after `index` has run:
+They are typically configured like this, after `index` has run:
 
 ```json
 {
@@ -48,6 +62,8 @@ If the client does not find the command, which can happen on Windows, name the p
 
 ## Good to know
 
+- **The web UI** starts with files and folders to begin at if more than 100 files are indexed. Type-only imports are left out until you
+  tick their box, and Search and Symbols show examples.
 - **The index** is `<path>/.repo-intel/index.db` and holds the source code of the repository. Only `index`, `watch` and the
   button Reindex in the web UI change it.
 - **An optional `repo-intel.json`** at the root of a repository leaves out files, and can do nothing else:

@@ -5,9 +5,11 @@
 This guide covers version 0.1.0. It starts with the installation and ends with every option, error and limit. For a short overview, see the
 [README](../README.md). For the reasons behind the design, see the [decision records](DECISIONS.md), quoted here as "ADR 12" and so on.
 
-If you only want to try it, read [Installation](#2-requirements-and-installation) and [First five minutes](#3-first-five-minutes).
+If you only want to try it, the [quick start](#quick-start-5-minutes) is enough.
 
 ## Contents
+
+[Quick start (5 minutes)](#quick-start-5-minutes), and then:
 
 1. [Overview, and what has not been tested](#1-overview-and-what-has-not-been-tested)
 2. [Requirements and installation](#2-requirements-and-installation)
@@ -26,6 +28,43 @@ If you only want to try it, read [Installation](#2-requirements-and-installation
 14. [Network, privacy and security](#14-network-privacy-and-security)
 15. [Troubleshooting](#15-troubleshooting)
 16. [Updating, rebuilding and removing](#16-updating-rebuilding-and-removing)
+
+## Quick start (5 minutes)
+
+1. **Check Node.js.** It has to be 26.15.1 or newer:
+
+   ```sh
+   node -v
+   ```
+
+2. **Install the program,** about 500 MB with its dependencies. Why `--ignore-scripts`, and other ways to install it: [Requirements and installation](#2-requirements-and-installation).
+
+   ```sh
+   npm install --global --ignore-scripts @laden-st/repo-intel
+   ```
+
+3. **Make the index** in the directory of your repository. The first run downloads a model of about 23 MB, to search by meaning. With `--no-vectors` it does not, and is much faster.
+
+   ```sh
+   cd /home/me/shop
+   repo-intel index
+   ```
+
+4. **Look at it in the browser,** at <http://127.0.0.1:4783>. Ctrl+C ends the server.
+
+   ```sh
+   repo-intel serve --ui
+   ```
+
+5. **Connect Claude Code,** if you use it. Run this in the same directory, in another terminal, with the absolute path of your repository:
+
+   ```sh
+   claude mcp add --transport stdio repo-intel -- repo-intel mcp --repo /home/me/shop
+   ```
+
+   On Windows, `repo-intel` and the right Node.js have to be in the `PATH` that Claude Code was started with. If they are not, see [Windows](#windows).
+
+What to do next: [First five minutes](#3-first-five-minutes) shows the commands with their output, [Claude Code](#claude-code) has the details of the connection, and there are [other clients](#12-the-mcp-server-and-its-clients) too.
 
 ## 1. Overview, and what has not been tested
 
@@ -65,8 +104,8 @@ The automated tests run on Linux, Windows and macOS. What is listed here was not
   answers were right. Not tried: working with it for longer, whether an assistant chooses the right tool by itself, tool calls over HTTP from Claude Code, and Claude Desktop, VS Code or another editor.
 - **Other language models than one of DeepSeek.** `explain_with_llm` was called once with `deepseek-flash`, and [it worked](#13-answers-of-a-language-model-explain_with_llm). Not tried: other
   services, errors of a real service, long answers, and a call from Claude Code.
-- **An installation from the npm registry on Linux and macOS.** On Windows 10, with Node.js 26.15.1 and npm 11.21.3, `npm install --global --ignore-scripts @laden-st/repo-intel@0.1.0` worked. Installations into a
-  directory were tried with npm and with pnpm, but only from a built `.tgz`. Not tried: any global installation on Linux and macOS, a global one with pnpm, and one from the registry into a project.
+- **An installation from the npm registry on Linux and macOS.** On Windows 10, with Node.js 26.15.1 and npm 11.21.3, `npm install --global --ignore-scripts @laden-st/repo-intel@0.1.0` worked. Of the package from the
+  registry, only `--version`, `index --no-vectors --offline` and `status` were run. `serve`, `mcp` and the download of the model were run with a package built from the repository (`.tgz`). Installations into a directory were tried with npm and with pnpm, but only from a built `.tgz`. Not tried: any global installation on Linux and macOS, a global one with pnpm, and one from the registry into a project.
 - **The download of the model on Linux and macOS** by the installed package. On Windows it loaded 5 files, 23.69 MB, into an empty cache; with indexing 23 files, that took 30 seconds. Not tried: a proxy, and a
   connection that breaks off.
 - **Real projects with Yarn Plug'n'Play, and Bun.** Small monorepos were made for the test and installed with the real Yarn 1, 2 and 4, with Plug'n'Play and so without `node_modules`. Imports between their packages led to the
@@ -305,6 +344,8 @@ In a second one, open the web UI at <http://127.0.0.1:4783>:
 ```sh
 repo-intel serve --ui
 ```
+
+With more than 100 indexed files, the page begins with a few places to start reading, and with fewer it shows the graph at once: see [The web UI](#the-web-ui).
 
 Or let an MCP client start `repo-intel mcp`: see [The MCP server and its clients](#12-the-mcp-server-and-its-clients). Ctrl+C ends each of them.
 
@@ -999,9 +1040,9 @@ There are no calls and no references. To find out who uses a function, take `dep
 | MCP `trace_dependencies`                                    | yes                | `"includeTypeOnly": false`    |
 | MCP `find_cycles`                                           | **no**             | `"includeTypeOnly": true`     |
 | MCP resource `repo-intel://graph`                           | yes                | –                             |
-| The page, cycles included                                   | yes                | the box **Type-only imports** |
+| The page: graph, cycles and inspector                       | **no**             | the box **Type-only imports** |
 
-So the page can show more cycles than `repo-intel cycles`, until you clear that box.
+The page has one box for all of it. So until you tick it, the inspector can show fewer files than `repo-intel impact` or `dependents`, which count these imports unless you say `--no-type-only`.
 
 ## 8. Search and the embedding model
 
@@ -1298,27 +1339,52 @@ Open <http://127.0.0.1:4783> after `serve --ui`. The page loads nothing from oth
 **The header** shows the counts of the index, how search works at the moment, and problems: files that were not parsed, and configurations that could not be loaded. **Reindex** updates the index; with **Skip embeddings**, only the scan
 runs. Afterwards all views read their data again.
 
+**Start here** comes before the graph if more than 100 files are indexed. With 100 or fewer, the graph is there at once. It has three lists, of 10 rows at most:
+
+- **Files nothing imports (candidates):** good places to start reading, but only a guess. Files with `.test.`, `.spec.` or `.config.` in their name are left out, and so is all that is in a directory `test`, `tests`, `__tests__`, `e2e` or
+  `scripts`. Other scripts and configurations can still be among them, and without type-only imports also files that are only imported as types.
+- **Most used files:** those that the most other files import.
+- **Largest folders:** by the number of indexed files, with a `/` at the end. A folder that holds at least 80 % of all files, such as `packages/` in a monorepo, makes way for the folders in it, if at least half of its files are in those.
+
+A click on a file opens the graph with what is within 1 import of it. The first file that you open from another view does the same. A click on a folder puts it into **Path contains**, which looks for a part of the path: `src/` also finds
+`examples/x/src/`, so the graph can have more files than the list says. **Show full graph** draws everything, and is disabled if that is [too much to draw](#limits-of-the-drawing). **Type-only imports** is here too, and changes the lists.
+Once the graph is open, it stays open, also after a reindex. The button **Start here** goes back.
+
 **Graph** shows files as boxes and imports as lines. Importing files are on the left.
 
 - Red double borders mark files in a cycle, dashed lines imports that are type-only, and boxes with cut corners files that are not indexed.
 - **Path contains** filters by a part of the path.
-- **Type-only imports** decides whether they count, for the lines and for the cycles.
+- **Type-only imports** decides whether they count, for the lines, the cycles and the inspector. The box is **off by default**, which holds for the page only: [commands, API and MCP](#type-only-imports) have defaults of their own.
 - **Layers (ELK)** and **Force (cose)** are two ways to arrange the boxes.
 - The list at the side has the import cycles and the files. It counts all files and shows the first 300. A click on a cycle marks its files.
+- **… without imports** in this list counts the indexed files that import no other file of the graph and that none imports. Unless the box is ticked, it adds that type-only imports are not counted.
+- If the index is empty, the list says `No files are indexed yet.`
+
+**If the selected file is not in the graph,** the page says so. While the box is off, that can be the reason: a file that is not indexed, such as a declaration file or JSON, only appears with the imports that lead to it. The button
+**Show type-only imports** ticks the box.
 
 **The inspector** opens with a click on a file, in the graph or in the list:
 
 - **The graph shows:** all files, or only those within 1, 2, 3 or 4 imports of this one. That is what it reaches by its imports, and what reaches it. The way never turns around, so two files that
   only share a helper do not appear because of each other.
 - **A change can affect …:** the same as `impact`, with **Follow** as the depth. The colors in the graph show the distance. From 4 on they are the same.
-- **Imported by** and **Imports:** as `dependents` and `deps`.
+- **Imported by** and **Imports:** as `dependents` and `deps`. While **Type-only imports** is off, these two and the one above are as with `--no-type-only`.
 - **Trace an export:** as `export`.
 
 Each path in the page is a button that shows the file in the graph. If the graph shows only what is around another file and this one is not in it, it takes that place. **Show all files** goes back.
 
 **Search** has the filters of the command `search` and says how it searched. **Symbols** and **Citation** are the commands `symbol` and `cite`.
 
-**Limits of the drawing:**
+Before the first search, **Search** and **Symbols** say how to ask:
+
+- **Search:** any of the words is enough, in names, paths and text, and the meaning counts if the index has embeddings. An identifier such as `getUserName` is also found by its parts, and from 3 letters on the beginning of a word is enough. Letter
+  case, quotes and operators do not matter.
+- **Symbols:** the name of one symbol, or how it starts. `getUser` finds `getUserName`, but `UserName` does not. Letter case does not matter for A to Z.
+
+Below that are up to 3 examples to click on. They are made from names of files, and the page only offers those that have a result. It tries them when you open the view, and once more after a reindex. For **Search** it tries them by words only, so the model is
+not loaded. A click on an example is an ordinary search with the settings of the form. That one can load the model, if **Words only** is off and the index has embeddings.
+
+#### Limits of the drawing
 
 | Size                               | What happens                                                                                              |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -1782,7 +1848,7 @@ repo-intel status          # what the index has, and what is broken
 | `REINDEX_RUNNING` (409)                                    | Another update is running                         | Wait, then try again                                               |
 | `BAD_REQUEST` with `Unrecognized key: "x"`                 | An unknown parameter                              | See [the routes](#http-routes)                                     |
 | `UNKNOWN_ROUTE` for `/`                                    | The server runs without the page                  | Start it with `--ui`                                               |
-| The graph is not drawn                                     | More than 2000 files or 4000 imports              | Filter by a directory, or choose a file and show what is around it |
+| The graph is not drawn, or **Show full graph** is disabled | More than 2000 files or 4000 imports              | Filter by a directory, or choose a file and show what is around it |
 | The graph shows an old state                               | An open page does not redraw by itself            | Load the page again                                                |
 
 ### MCP

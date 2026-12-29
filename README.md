@@ -10,6 +10,32 @@ command line, for MCP clients, over HTTP and in the browser.
 
 **Full User Guide:** [docs/GUIDE.md](docs/GUIDE.md) (English) | [docs/GUIDE.ru.md](docs/GUIDE.ru.md) (Русский)
 
+## Quick start
+
+```sh
+node -v                                                   # must print v26.15.1 or newer
+npm install --global --ignore-scripts @laden-st/repo-intel
+cd /home/me/shop                                          # your repository
+repo-intel index                                          # the first time, it downloads a model of about 23 MB
+repo-intel serve --ui                                     # http://127.0.0.1:4783, until Ctrl+C
+```
+
+To connect Claude Code, run this in the same directory, with the absolute path of your repository:
+
+```sh
+claude mcp add --transport stdio repo-intel -- repo-intel mcp --repo /home/me/shop
+```
+
+On Windows, `repo-intel` and this Node.js have to be in the `PATH` of Claude Code; if not, see [Windows](docs/GUIDE.md#windows) in the guide. Two more things to try:
+
+```sh
+repo-intel search "user name"
+repo-intel impact src/utils/math.ts                       # every file that a change in it can affect
+```
+
+With `--no-vectors`, `index` downloads nothing, and search works by words only. `--repo <path>` names another repository than the current directory. The index is `.repo-intel/index.db` in
+the repository, which git ignores.
+
 ## What it does
 
 - **Search** by words, by parts of identifiers (`user name` finds `getUserName`) and, with a small local model, by meaning.
@@ -18,12 +44,19 @@ command line, for MCP clients, over HTTP and in the browser.
 - **Impact:** every file that a change in one file can affect, or all changes of a branch.
 - **Incremental:** only changed files are parsed again, with `index` on demand or with `watch` after every change.
 - **MCP server** with six tools that only read, for clients such as Claude Code or an editor.
-- **Web UI** with the import graph, search, symbols and impact.
+- **Web UI** with the import graph, search, symbols and impact. With more than 100 indexed files, it starts with files and folders to begin at. Type-only imports are left out until you tick
+  their box, and Search and Symbols show examples.
 - **Local:** everything runs on your machine without a key or an account, apart from one optional tool that asks a language model of your choice. See [Network and security](#network-and-security).
+
+## What it is not
+
+- **No call graph and no type checker.** It knows which file imports which names, not who calls a function.
+- **Only TypeScript and JavaScript,** and one repository for each index.
+- **No service for a team.** The server is for this machine only and has no login.
 
 ## Installation
 
-Needs Node.js 26.15.1 or newer and about 500 MB, most of it for the runtime of the embedding model.
+Needs Node.js 26.15.1 or newer, which the program does not check itself, and about 500 MB, most of it for the runtime of the embedding model.
 
 ```sh
 npm install --global --ignore-scripts @laden-st/repo-intel      # then: repo-intel --help
@@ -43,18 +76,6 @@ pnpm add --ignore-scripts @laden-st/repo-intel                  # then: pnpm exe
 - **`npx` or `pnpm exec`:** use the one that belongs to the installation. On Windows, `npx repo-intel` fails where pnpm installed the package.
 - **From source:** with pnpm 11, run `pnpm install` and `pnpm build` in this repository, then `pnpm pack` in `dist/npm`. It makes
   `laden-st-repo-intel-0.1.0.tgz`, whose path takes the place of `@laden-st/repo-intel` above.
-
-## Quick start
-
-```sh
-repo-intel index --repo <path>                          # scan, then embed what is new
-repo-intel search "user name" --repo <path>
-repo-intel impact src/utils/math.ts --repo <path>       # every file that a change in it can affect
-repo-intel serve --ui --repo <path>                     # http://127.0.0.1:4783, until Ctrl+C
-```
-
-Without `--repo`, it is the current directory. The first `index` downloads the model, about 23 MB; with `--no-vectors` it does not, and search works by words
-only. The index is `<path>/.repo-intel/index.db`, which git ignores.
 
 ## Commands
 
@@ -210,7 +231,7 @@ pnpm --filter @repo-intel/web dev                               # the page, on h
 | `packages/web/src/elk.ts`                 | Runs ELK in a Web Worker                                                                                 |
 | `packages/web/src/styles.css`             | Tailwind, and the colors of the page and the graph                                                       |
 | `packages/web/src/components/`            | The views; `graph-canvas.tsx` is the only one that knows Cytoscape.js                                    |
-| `packages/web/src/lib/`                   | Functions without DOM: which part is shown and fits, elements, marks, choice of the layout, errors       |
+| `packages/web/src/lib/`                   | Functions without DOM: the start screen, which part is shown and fits, layout, examples, errors          |
 | `packages/web/proxy.ts`                   | Passes `/api` on without weakening the checks of the server                                              |
 | `packages/web/vite.config.ts`             | Vite; names of the built files, their licenses, and the policy from `server/src/ui.ts`                   |
 | `packages/web/test/`                      | Tests of `lib/`, the client, the proxy and the rules for the sources                                     |
