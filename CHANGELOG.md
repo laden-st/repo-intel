@@ -3,6 +3,32 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). How the work went is in [docs/PROGRESS.md](docs/PROGRESS.md), and the reasons for the design are in
 [docs/DECISIONS.md](docs/DECISIONS.md).
 
+## [0.2.0] - 2026-12-29
+
+The web UI is easier to begin with, above all in a larger repository. Nothing changes for the command line, the HTTP API and MCP.
+
+### Changed
+
+- **Type-only imports are off by default in the web UI.** They do not exist at runtime, and with them the graph had more lines and more cycles. One box, `Type-only imports`, turns them on for the graph, the cycles and the
+  inspector. The defaults of the commands, the API and MCP are the same as before, so `repo-intel impact` can count more files than the inspector until the box is ticked.
+- **The quick start comes first** in the README, and both guides begin with one now.
+
+### Added
+
+- **A screen `Start here`** instead of the full graph if more than 100 files are indexed. It lists files that nothing imports, the most used files and the largest folders. A click on a file opens what is within 1 import of it, and
+  `Show full graph` draws everything, unless that is too much to draw. `Type-only imports` is on this screen too.
+- **Examples in `Search` and `Symbols`:** both explain what can be typed, and offer up to 3 examples that have a result. They are looked for when the view is opened for the first time, and never by meaning, so that does not load
+  the embedding model.
+- **What the graph leaves out is said:** the number of files without imports, a message for an empty index, and one for a selected file that is not in the graph, with the button `Show type-only imports`.
+- **Releases from GitHub Actions:** `.github/workflows/publish.yml` builds and tests the package, stages it on npm without a token (OIDC) and drafts the release on GitHub. Both become public only when the owner approves them
+  ([ADR 48](docs/DECISIONS.md)). Before this release, the workflow had only been tried locally.
+
+### Known limitations
+
+- **Those of [0.1.0](https://github.com/laden-st/repo-intel/releases/tag/v0.1.0)** are still there.
+- **Not tested,** among other things: the new screen in a real repository with thousands of files, only with generated ones, and an installation from the npm registry on Linux and macOS, with pnpm, or into a project. The
+  [guide](docs/GUIDE.md#what-has-not-been-tested) has the list for the whole program.
+
 ## [0.1.0] - 2026-12-28
 
 The first release: the package `@laden-st/repo-intel` with the command `repo-intel`. The details are in the [user guide](docs/GUIDE.md), also [in Russian](docs/GUIDE.ru.md).
@@ -38,4 +64,5 @@ The first release: the package `@laden-st/repo-intel` with the command `repo-int
 - **Not tested,** among other things: Safari and the released versions of Firefox and Edge, a screen reader, Bun, network shares, and real projects with thousands of files. The
   [guide](docs/GUIDE.md#what-has-not-been-tested) has the whole list.
 
+[0.2.0]: https://github.com/laden-st/repo-intel/releases/tag/v0.2.0
 [0.1.0]: https://github.com/laden-st/repo-intel/releases/tag/v0.1.0

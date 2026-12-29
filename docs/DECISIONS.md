@@ -910,8 +910,9 @@ This changes what the page shows first (see 33 and 41). The limits for drawing a
 
 ## 48. Releases are staged by GitHub Actions, and published by the owner
 
-- **Decision (2026-12-29), not built yet:** a workflow `publish.yml` builds and tests the package and hands it to npm with `npm stage publish`. It signs in with trusted publishing (OIDC), so there is no token. The version becomes public only when the owner approves it with a second factor, on npmjs.com or with
+- **Decision (2026-12-29):** a workflow, `.github/workflows/publish.yml`, builds and tests the package and hands it to npm with `npm stage publish`. It signs in with trusted publishing (OIDC), so there is no token. The version becomes public only when the owner approves it with a second factor, on npmjs.com or with
   `npm stage approve`. The same workflow makes the release on GitHub with `--draft`, and the owner publishes that too.
+- **State:** the workflow is there since `58a5770` and was tried locally, as far as that is possible without GitHub. It runs for the first time for the tag `v0.2.0`.
 - **The setting on npmjs.com** (Trusted Publisher) only allows `npm stage publish`. It is made on the day of the release, because it expires if the first successful publication does not follow within 2 days. npm does not check it when it is saved, so a mistake shows only in the workflow.
 - **Why:** 0.1.0 was published by hand from this machine. Now what is published comes from a commit that anybody can look up, and still nothing becomes public without a yes of the owner, which the approval is.
 - **What it needs:** npm 11.15.0 or newer; Node.js 26.15.1 brings 11.21.3. `id-token: write` in the workflow, the exact name of its file on npmjs.com, and the second factor for the account.

@@ -7,9 +7,9 @@ Where the work stands, so that any session can go on from here. Decisions belong
 and M5, the acceptance (`3758c2e`, 2026-12-27). After them came the order of imports (`bd0837d`), more lint rules (`aa7504e`, ADR 45), `--version` (`fe3f744`), and on top of that `oxlint` and `oxfmt`
 before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metadata of the package (ADR 38). Version 0.1.0 was released on 2026-12-28. What has not been checked is in [Before a release](#before-a-release).
 
-**In work:** 0.2.0. Step A, the web UI, is in `141d362`; step B, the documentation, is written and waits for the owner. What comes next is in [To publish 0.2.0](#to-publish-020).
+**In work:** 0.2.0. Step A, the web UI, is pushed as `141d362`. Steps B, the documentation (`5b39070`), and C, the workflow for releases (`58a5770`), are committed, but not pushed. Step D, the release, is prepared, but not committed. What comes next is in [To publish 0.2.0](#to-publish-020).
 
-The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there. In the last run, for `141d362`, everything passed except for macOS, for which GitHub had no machine; see [What CI has shown](#what-ci-has-shown).
+The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there. In the last run, for `141d362`, all five checks passed, macOS at the second attempt; see [What CI has shown](#what-ci-has-shown).
 
 **Released:** 0.1.0, on 2026-12-28, from `d39408c` with the tag `v0.1.0`: on [GitHub](https://github.com/laden-st/repo-intel/releases/tag/v0.1.0) and on
 [npm](https://www.npmjs.com/package/@laden-st/repo-intel), where `latest` is `0.1.0`. What was done for it, and what is still open, is in [To publish 0.1.0](#to-publish-010).
@@ -428,10 +428,10 @@ what is "not verified" there can be settled here.
 
 | What                               | State                                                                                                                                                                                             |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`@laden-st/repo-intel` on npm**  | Done: 0.1.0 is there since 2026-12-28, see [below](#to-publish-010). Open: a workflow for the next versions (ADR 48)                                                                              |
+| **`@laden-st/repo-intel` on npm**  | Done: 0.1.0 is there since 2026-12-28, see [below](#to-publish-010). Open: the first run of the workflow for the next versions (ADR 48)                                                           |
 | A real language model              | `explain_with_llm` worked with DeepSeek, see [below](#what-was-tried-by-hand). Open: other services, errors of a real one, long answers, a call from Claude Code                                  |
 | The documentation                  | Done and pushed in `912dc83`. The README of the package links to the guides on `main`, and they are there                                                                                         |
-| CI on GitHub                       | All five checks pass for `99219b8`; for `141d362`, macOS has not run yet, see [below](#what-ci-has-shown). One test of `watch` can still fail on a busy machine. `actionlint` was never run       |
+| CI on GitHub                       | All five checks pass for `141d362`, see [below](#what-ci-has-shown). `publish.yml` has never run. One test of `watch` can still fail on a busy machine. `actionlint` was never run                |
 | Reports of vulnerabilities         | Private vulnerability reporting is on since 2026-12-28, and `README.md` links to the form. There is no `SECURITY.md`. Nobody has sent a report to try it                                          |
 | macOS                              | Its tests pass in CI. Open: `watch` for long or in a large repository; names that differ in case; links to a network path                                                                         |
 | Firefox on Linux                   | `page.goto` hung in 2 of 56 scenarios with `serve --ui`, nobody knows why, see [below](#what-ci-has-shown)                                                                                        |
@@ -460,7 +460,7 @@ Still open:
 
 - An installation from the registry on Linux and macOS, with pnpm, and into a project.
 - `serve`, `mcp` and the model with the package from the registry. The trials of them below used a package that was built from `912dc83`.
-- Trusted publishing from GitHub Actions (OIDC), which the owner wants for the next versions. There is no workflow for it: `.github/workflows` has only `ci.yml`, and 0.1.0 was published by hand. The plan is in ADR 48.
+- Trusted publishing from GitHub Actions (OIDC), which the owner wants for the next versions. 0.1.0 was published by hand. Next to `ci.yml`, `.github/workflows` has `publish.yml` for it now, which has not run yet (ADR 48).
 
 After the release, `99219b8` (2026-12-29) brought this file and the guides up to date.
 
@@ -468,12 +468,20 @@ After the release, `99219b8` (2026-12-29) brought this file and the guides up to
 
 Every commit, push, tag and publication needs its own yes of the owner.
 
-| Step                                             | State                                                                                                                         |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| **A:** web UI (ADR 47)                           | Pushed as `141d362` on 2026-12-29. In CI, macOS is missing                                                                    |
-| **B:** READMEs, guides, ADR 47 and 48, this file | Written on 2026-12-29, not committed                                                                                          |
-| **C:** `.github/workflows/publish.yml`           | Not started. The design is in ADR 48                                                                                          |
-| **D:** the release                               | Not started: `VERSION` and the documentation to 0.2.0, `CHANGELOG.md`, the setting on npmjs.com, the staged release, approval |
+| Step                                             | State                                                                                                                   |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| **A:** web UI (ADR 47)                           | Pushed as `141d362` on 2026-12-29. All five checks of CI pass                                                           |
+| **B:** READMEs, guides, ADR 47 and 48, this file | Committed as `5b39070` on 2026-12-29, not pushed                                                                        |
+| **C:** `.github/workflows/publish.yml`           | Committed as `58a5770` on 2026-12-29, not pushed. Tried locally, never run on GitHub (ADR 48)                           |
+| **D:** the release                               | Prepared on 2026-12-29, not committed: `VERSION`, `CHANGELOG.md` and the documentation say 0.2.0. What is left is below |
+
+Left for step D, in this order:
+
+1. Commit D, and push B, C and D. All five checks of CI have to pass for the last commit.
+2. If the release is on another day (UTC) than `CHANGELOG.md` says, correct the date there, and commit and push that too.
+3. The setting on npmjs.com, on the same day (ADR 48).
+4. The tag `v0.2.0`, which starts `publish.yml` for the first time.
+5. Approve the staged package on npm, and publish the draft on GitHub.
 
 **Step A** changed 12 files, all in `packages/web`: type-only imports are off by default, more than 100 indexed files begin with "Start here", and Search and Symbols have examples. On Windows 10, `pnpm typecheck`, `pnpm lint` and `pnpm build` ended with exit 0, and the tests had 417 pass, 0 fail,
 36 skipped. The browsers had 72 of 72, 12 scenarios with 2 ways to serve in each of three. Those of Firefox ran with a copy of the browser, because it does not start from its usual place inside of the Claude app (see [M2](#m2-done)), so `pnpm e2e` as one command was not green here. In CI it was.
@@ -512,8 +520,8 @@ Other programs ran at the same time, so the times only show the order of magnitu
 
 ### What CI has shown
 
-The last run is [52497896694](https://github.com/laden-st/repo-intel/actions/runs/52497896694) of 2026-12-29, for `141d362`. It counts as failed: GitHub had no machine for macOS within 15 minutes and cancelled that check before its first step. Nobody has started it again yet. The other four passed: Linux with 443 tests,
-0 failed and 10 skipped, Windows with 417, 0 and 36, all 72 scenarios in the browsers, and `pnpm audit`. Compared with the table below, there are 13 more tests in web and 4 more scenarios. So **nothing of step A has been tested on macOS.**
+The last run is [52497896694](https://github.com/laden-st/repo-intel/actions/runs/52497896694) of 2026-12-29, for `141d362`. All five checks passed, macOS at the second attempt: for the first, GitHub had no machine within 15 minutes and cancelled that check before its first step. On Linux, 443 tests passed,
+0 failed and 10 were skipped, on Windows it was 417, 0 and 36, and the browsers passed all 72 scenarios. The numbers of macOS were not looked up. Compared with the table below, there are 13 more tests in web and 4 more scenarios.
 
 The run before it, [52489610267](https://github.com/laden-st/repo-intel/actions/runs/52489610267) for `99219b8`, passed with the numbers of the table, macOS at the second attempt for the same reason.
 
@@ -599,7 +607,7 @@ command on. No agents otherwise.
 | `MAX_FILE_BYTES`     | Stays at 2 MiB. No finding speaks against it, and the 60 s limit for a file is tuned to it |
 | `MAX_RESOURCE_CHARS` | Stays at 1,000,000 on purpose                                                              |
 | Dependencies         | `playwright` 1.63.0 since M2. Nothing else                                                 |
-| Our own              | 0.1.0, in `core/src/version.ts`                                                            |
+| Our own              | 0.2.0, in `core/src/version.ts`; not released yet                                          |
 
 ## Where things can be checked
 
