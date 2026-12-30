@@ -1,15 +1,21 @@
 # TEMPORARY: delete this file once the diagnosis is done.
 #
 # The parser once ended with 0xC0000005 instead of 0xC00000FD on Windows, at packages/cli/test/crash.test.ts:50.
-# This repeats the scan of that test under a small debugger and tells where each exception came from. It starts only
-# by hand. A crash that it catches is a result and not a failure; the job fails only if the script itself does.
+# This repeats the scan of that test, and starts only by hand. `plain` counts the exit codes; `debugger` also tells
+# where each exception came from, but Windows may handle a crash differently under one. A crash that it catches is a
+# result and not a failure; the job fails only if the script itself does.
 name: Diagnose the crash on Windows
 
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Count the exit codes, or record every exception under a debugger
+        type: choice
+        options: [debugger, plain]
+        default: plain
       runs:
-        description: How often to crash the parser (1 to 500)
+        description: How often to crash the parser (1 to 1000, or to 500 under the debugger)
         type: string
         default: "200"
       parallel:
@@ -25,7 +31,7 @@ env:
 
 jobs:
   diagnose:
-    name: Crash the parser under a debugger
+    name: Crash the parser
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -39,25 +45,29 @@ jobs:
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
       # Nothing has to be built: like the tests, this runs the TypeScript sources.
-      - name: Crash the parser and record every exception
+      - name: Crash the parser and record how it ends
         # Windows PowerShell and its C# 5 compiler are part of Windows.
         shell: powershell
         env:
+          MODE: ${{ inputs.mode }}
           RUNS: ${{ inputs.runs }}
           PARALLEL: ${{ inputs.parallel }}
         run: |
           $ErrorActionPreference = 'Stop'
 
           function Read-Count([string]$name, [string]$value, [int]$max) {
-            if ($value -notmatch '\A[0-9]{1,3}\z' -or [int]$value -lt 1 -or [int]$value -gt $max) {
+            if ($value -notmatch '\A[0-9]{1,4}\z' -or [int]$value -lt 1 -or [int]$value -gt $max) {
               throw "$name must be a whole number from 1 to $max"
             }
             return [int]$value
           }
-          $runs = Read-Count 'runs' $env:RUNS 500
+          $mode = $env:MODE
+          if ($mode -cnotin 'debugger', 'plain') { throw 'mode must be debugger or plain' }
+          $runs = Read-Count 'runs' $env:RUNS $(if ($mode -eq 'plain') { 1000 } else { 500 })
           $parallel = Read-Count 'parallel' $env:PARALLEL 4
 
-          Add-Type -TypeDefinition @'
+          if ($mode -eq 'debugger') {
+            Add-Type -TypeDefinition @'
           using System;
           using System.Collections.Generic;
           using System.ComponentModel;
@@ -357,6 +367,7 @@ jobs:
             }
           }
           '@
+          }
 
           $root = (Get-Location).Path
           $core = Join-Path $root 'packages\core'
@@ -396,13 +407,115 @@ jobs:
             $guard = & $node "$work\prepare.mjs" $core $work $child
             if ($LASTEXITCODE -ne 0) { throw 'The repository could not be prepared' }
 
-            # What the tests pass on, and nothing else. The last one keeps the heap as it is without a debugger.
+            # What the tests pass on, and nothing else.
             $variables = @('PATH', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE') |
               ForEach-Object { "$_=" + [Environment]::GetEnvironmentVariable($_) }
-            $variables += "NODE_OPTIONS=--import=$guard", '_NO_DEBUG_HEAP=1'
+            $variables += "NODE_OPTIONS=--import=$guard"
 
             $cwd = Join-Path $root 'packages\cli'
-            $results = [CrashDebugger]::RunAll($runs, $parallel, $node, $child, $cwd, $variables, $work, 15000, 480000)
+            if ($mode -eq 'debugger') {
+              # Keeps the heap as it is without a debugger.
+              $variables += '_NO_DEBUG_HEAP=1'
+              $results = [CrashDebugger]::RunAll($runs, $parallel, $node, $child, $cwd, $variables, $work, 15000, 480000)
+            } else {
+              # Starts the processes as `scanIsolated()` does.
+              [IO.File]::WriteAllText("$work\plain.mjs", @'
+          import { spawn } from "node:child_process";
+          import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+          import { join } from "node:path";
+
+          const { runs, parallel, child, cwd, variables, work, timeout, deadline } = JSON.parse(
+            readFileSync(process.argv[2], "utf8"),
+          );
+          const env = Object.fromEntries(
+            variables.map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+          );
+
+          async function crash(number) {
+            const location = join(work, `run-${number}.db`);
+            const journal = join(work, `run-${number}.jsonl`);
+            copyFileSync(join(work, "base.db"), location);
+            const startedAt = performance.now();
+            const started = spawn(process.execPath, [child], { cwd, env, windowsHide: true });
+            const output = { stderr: "", stdout: "" };
+            for (const name of ["stderr", "stdout"]) {
+              started[name].setEncoding("utf8").on("data", (text) => {
+                output[name] = (output[name] + text).slice(0, 2000);
+              });
+            }
+            // It may be gone before it has read its job. The exit code tells more than this error.
+            started.stdin.on("error", () => {});
+            started.stdin.end(JSON.stringify({ repo: join(work, "repo"), location, journal }));
+            let TimedOut = false;
+            const { promise, resolve, reject } = Promise.withResolvers();
+            started.once("error", reject);
+            started.once("close", (code, signal) => resolve({ code, signal }));
+            const timers = [
+              setTimeout(() => {
+                TimedOut = true;
+                started.kill("SIGKILL");
+              }, timeout),
+              setTimeout(() => reject(new Error("The process did not end after kill()")), timeout + 10_000),
+            ];
+            try {
+              const { code, signal } = await promise;
+              return {
+                // Without a code, a signal of Node.js has ended it, which is a timeout.
+                ExitCode: code === null ? null : code >>> 0,
+                Signal: signal ?? "none",
+                TimedOut,
+                Milliseconds: Math.round(performance.now() - startedAt),
+                Journal: existsSync(journal)
+                  ? readFileSync(journal, "utf8").split("\n").at(-1) || "no file was being indexed"
+                  : "no journal",
+                Output: Object.entries(output)
+                  .filter(([, text]) => text.trim())
+                  .map(([name, text]) => `${name}: ${text.trim()}`)
+                  .join("\n"),
+              };
+            } finally {
+              timers.forEach(clearTimeout);
+            }
+          }
+
+          const results = [];
+          let next = 1;
+          async function startNext() {
+            // No new process after the deadline, so that there is time for the report.
+            while (next <= runs && performance.now() < deadline) {
+              const Number = next++;
+              results.push(
+                await crash(Number).then(
+                  (result) => ({ Number, ...result }),
+                  (error) => ({ Number, Error: String(error.stack) }),
+                ),
+              );
+            }
+          }
+          await Promise.all(Array.from({ length: parallel }, startNext));
+          results.sort((a, b) => a.Number - b.Number);
+          writeFileSync(join(work, "results.json"), JSON.stringify(results));
+          // One that could not be killed would keep this process alive.
+          process.exit(0);
+          '@, $utf8)
+              $job = @{
+                runs = $runs; parallel = $parallel; child = $child; cwd = $cwd; variables = $variables; work = $work
+                timeout = 15000; deadline = 480000
+              }
+              [IO.File]::WriteAllText("$work\plain.json", (ConvertTo-Json $job), $utf8)
+              & $node "$work\plain.mjs" "$work\plain.json"
+              if ($LASTEXITCODE -ne 0) { throw 'The processes could not be started' }
+              $parsed = ConvertFrom-Json ([IO.File]::ReadAllText("$work\results.json"))
+              $results = @($parsed | ForEach-Object { $_ })
+            }
+
+            function Format-ExitCode($run) {
+              if ($null -eq $run.ExitCode) { 'none' } else { '0x{0:X8}' -f $run.ExitCode }
+            }
+            function Test-Ordinary($run) {
+              $isOverflow = if ($mode -eq 'plain') { (Format-ExitCode $run) -eq '0xC00000FD' } else { $run.Chain -eq 'FD-only' }
+              return $isOverflow -and $run.Journal -like '*"src/evil.ts"*'
+            }
 
             $windows = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
             $image = if ($env:ImageVersion) { "$env:ImageOS $env:ImageVersion" } else { 'not a GitHub runner' }
@@ -419,26 +532,29 @@ jobs:
             $report.Add("| Processor | $processor |")
             $report.Add("| Node.js | $(& $node --version) |")
             $report.Add("| oxc-parser | $parser |")
+            $report.Add("| Mode | $mode |")
             $report.Add("| Runs | $($results.Count) of $runs, $parallel at a time |")
 
             $failed = @($results | Where-Object { $_.Error })
             $done = @($results | Where-Object { -not $_.Error })
-            $report.Add("| Failures of the debugger | $($failed.Count) |")
+            $report.Add("| Failures of the script | $($failed.Count) |")
             $report.Add('')
             $report.Add('| Exit code | Runs |')
             $report.Add('| --- | --- |')
-            $done | Group-Object { '0x{0:X8}' -f $_.ExitCode } | Sort-Object Count -Descending |
+            $done | Group-Object { Format-ExitCode $_ } | Sort-Object Count -Descending |
               ForEach-Object { $report.Add("| $($_.Name) | $($_.Count) |") }
-            $report.Add('')
-            $report.Add('| Chain | Runs |')
-            $report.Add('| --- | --- |')
-            foreach ($chain in 'FD-only', 'FD->05', '05-only', 'timeout', 'other') {
-              $report.Add("| $chain | $(@($done | Where-Object { $_.Chain -eq $chain }).Count) |")
+            if ($mode -eq 'debugger') {
+              $report.Add('')
+              $report.Add('| Chain | Runs |')
+              $report.Add('| --- | --- |')
+              foreach ($chain in 'FD-only', 'FD->05', '05-only', 'timeout', 'other') {
+                $report.Add("| $chain | $(@($done | Where-Object { $_.Chain -eq $chain }).Count) |")
+              }
             }
 
             # Everything out of the ordinary, and a few ordinary ones to compare with.
-            $odd = @($done | Where-Object { $_.Chain -ne 'FD-only' -or $_.Journal -notlike '*"src/evil.ts"*' })
-            $ordinary = @($done | Where-Object { $odd -notcontains $_ } | Select-Object -First 5)
+            $odd = @($done | Where-Object { -not (Test-Ordinary $_) })
+            $ordinary = @($done | Where-Object { Test-Ordinary $_ } | Select-Object -First 5)
             foreach ($part in @{ Title = 'Unexpected'; Runs = $odd }, @{ Title = 'Ordinary, the first 5'; Runs = $ordinary }) {
               $report.Add('')
               $report.Add("### $($part.Title): $($part.Runs.Count)")
@@ -446,8 +562,9 @@ jobs:
               $report.Add('')
               $report.Add('```text')
               foreach ($run in $part.Runs) {
-                $report.Add(('run={0} exit=0x{1:X8} chain={2} time={3}ms' -f $run.Number, $run.ExitCode, $run.Chain, $run.Milliseconds))
-                $run.Lines | ForEach-Object { $report.Add($_) }
+                $how = if ($mode -eq 'debugger') { "chain=$($run.Chain)" } else { "signal=$($run.Signal) timeout=$($run.TimedOut)" }
+                $report.Add("run=$($run.Number) exit=$(Format-ExitCode $run) $how time=$($run.Milliseconds)ms")
+                if ($mode -eq 'debugger') { $run.Lines | ForEach-Object { $report.Add($_) } }
                 $report.Add("  journal: $($run.Journal)")
                 if ($run.Output) { $report.Add("  output: $($run.Output)") }
               }
@@ -462,7 +579,7 @@ jobs:
               if ($text.Length -gt 900000) { $text = $text.Substring(0, 900000) + "`n```````nCut off, see the log." }
               [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "$text`n", $utf8)
             }
-            if ($failed.Count -gt 0 -or $done.Count -eq 0) { throw 'The debugger itself failed, see above' }
+            if ($failed.Count -gt 0 -or $done.Count -eq 0) { throw 'Some runs could not be carried out, see above' }
           } finally {
             Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Continue
           }
