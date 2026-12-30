@@ -5,14 +5,16 @@ Where the work stands, so that any session can go on from here. Decisions belong
 
 **Now:** all milestones are done: M0 (`4dcb31e`, `978472c`), M1 (`1e618d4`, `b1068f8`), M2 (`9dab3cb`, `4d314da`), M3 (`b2972ed`), M4a (`f38af77`), M4b (`cf3734f`)
 and M5, the acceptance (`3758c2e`, 2026-12-27). After them came the order of imports (`bd0837d`), more lint rules (`aa7504e`, ADR 45), `--version` (`fe3f744`), and on top of that `oxlint` and `oxfmt`
-before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metadata of the package (ADR 38). Version 0.1.0 was released on 2026-12-28. What has not been checked is in [Before a release](#before-a-release).
+before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metadata of the package (ADR 38). Version 0.1.0 was released on 2026-12-28, and 0.2.0 on 2026-12-29. What has not been checked is in [Before a release](#before-a-release).
 
-**In work:** 0.2.0. Step A, the web UI, is pushed as `141d362`. Steps B, the documentation (`5b39070`), and C, the workflow for releases (`58a5770`), are committed, but not pushed. Step D, the release, is prepared, but not committed. What comes next is in [To publish 0.2.0](#to-publish-020).
+**Released:** 0.2.0, on 2026-12-29, from `14b98d3` with the tag `v0.2.0` (tag object `21d94b3`): on [GitHub](https://github.com/laden-st/repo-intel/releases/tag/v0.2.0), where it is the latest release, and on
+[npm](https://www.npmjs.com/package/@laden-st/repo-intel), where `latest` is `0.2.0`. `publish.yml` staged it, and the owner approved it. What was done, and what is still open, is in [To publish 0.2.0](#to-publish-020).
 
-The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there. In the last run, for `141d362`, all five checks passed, macOS at the second attempt; see [What CI has shown](#what-ci-has-shown).
+**In work:** nothing. The next thing to look at is the crash with `0xC0000005` on Windows, see [Open risks](#open-risks).
 
-**Released:** 0.1.0, on 2026-12-28, from `d39408c` with the tag `v0.1.0`: on [GitHub](https://github.com/laden-st/repo-intel/releases/tag/v0.1.0) and on
-[npm](https://www.npmjs.com/package/@laden-st/repo-intel), where `latest` is `0.1.0`. What was done for it, and what is still open, is in [To publish 0.1.0](#to-publish-010).
+The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there. In the last run of `ci.yml`, for `14b98d3`, all five checks passed, Windows at the second attempt; see [What CI has shown](#what-ci-has-shown).
+
+**Released before:** 0.1.0, on 2026-12-28, from `d39408c` with the tag `v0.1.0`, on GitHub and on npm. What was done for it is in [To publish 0.1.0](#to-publish-010).
 
 The documentation is on GitHub since `912dc83` (2026-12-28): `README.md` is a short overview with the parts for developers, `docs/GUIDE.md` is the user guide in English, and `docs/GUIDE.ru.md` is the same guide in Russian, section by section, so a change in one belongs in the other too.
 
@@ -426,23 +428,23 @@ The final run went strictly one after the other.
 Apart from what is said to be done, to work or to pass, none of this has been checked. The sections above say what was known at the end of each milestone, so
 what is "not verified" there can be settled here.
 
-| What                               | State                                                                                                                                                                                             |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`@laden-st/repo-intel` on npm**  | Done: 0.1.0 is there since 2026-12-28, see [below](#to-publish-010). Open: the first run of the workflow for the next versions (ADR 48)                                                           |
-| A real language model              | `explain_with_llm` worked with DeepSeek, see [below](#what-was-tried-by-hand). Open: other services, errors of a real one, long answers, a call from Claude Code                                  |
-| The documentation                  | Done and pushed in `912dc83`. The README of the package links to the guides on `main`, and they are there                                                                                         |
-| CI on GitHub                       | All five checks pass for `141d362`, see [below](#what-ci-has-shown). `publish.yml` has never run. One test of `watch` can still fail on a busy machine. `actionlint` was never run                |
-| Reports of vulnerabilities         | Private vulnerability reporting is on since 2026-12-28, and `README.md` links to the form. There is no `SECURITY.md`. Nobody has sent a report to try it                                          |
-| macOS                              | Its tests pass in CI. Open: `watch` for long or in a large repository; names that differ in case; links to a network path                                                                         |
-| Firefox on Linux                   | `page.goto` hung in 2 of 56 scenarios with `serve --ui`, nobody knows why, see [below](#what-ci-has-shown)                                                                                        |
-| Safari, released Firefox and Edge  | Tried were WebKit, Firefox and Chromium of Playwright, and the browser in the Claude app; on Linux only the first three                                                                           |
-| A screen reader                    | Names and roles are there, but nobody has listened to the page. The graph is a canvas; the list next to it has the same files                                                                     |
-| Claude Code or an editor as client | Claude Code 2.1.233 used the five tools without a language model, see [below](#what-was-tried-by-hand). Open: daily work, its own choice of a tool, tools over HTTP, Claude Desktop, VS Code      |
-| Yarn and Bun                       | Yarn 1, 2 and 4 with Plug'n'Play work, really installed, see [below](#what-was-tried-by-hand). Open: a real project with it, and Bun. The links of Bun, and of Yarn without it, were made by hand |
-| Downloading the model              | The installed package did it on Windows, see [below](#what-was-tried-by-hand). Open: Linux, macOS, a proxy, a connection that breaks off                                                          |
-| Large repositories                 | Tried with 545 real and with 3000 generated files, see [below](#what-was-tried-by-hand). Open: a real one with thousands of files, too few inotify watches (`ENOSPC`), a network share            |
-| A global installation              | `npm install --global` works on Windows, from a `.tgz` and from the registry of npm, see [below](#what-was-tried-by-hand). Open: Linux, macOS, pnpm with `--global`                               |
-| `--version`                        | Done in `fe3f744`: `repo-intel --version` or `-V`, instead of a command. `pnpm test:package` asks the installed package for it                                                                    |
+| What                               | State                                                                                                                                                                                                                                                                                                          |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`@laden-st/repo-intel` on npm**  | Done: 0.2.0 is `latest` since 2026-12-29, staged by `publish.yml`, see [below](#to-publish-020). On 2026-12-30 the Trusted Publisher was `Valid`, npmjs.com showed the provenance, and tokens that bypass 2FA are disallowed. Open: the signatures (`npm audit signatures`)                                    |
+| A real language model              | `explain_with_llm` worked with DeepSeek, see [below](#what-was-tried-by-hand). Open: other services, errors of a real one, long answers, a call from Claude Code                                                                                                                                               |
+| The documentation                  | Done and pushed in `912dc83`. The README of the package links to the guides on `main`, and they are there                                                                                                                                                                                                      |
+| CI on GitHub                       | All five checks pass for `14b98d3`, Windows at the second attempt, and `publish.yml` ran for `v0.2.0`, see [below](#what-ci-has-shown). Open: the [crash with `0xC0000005`](#open-risks) on Windows. One test of `watch` can still fail on a busy machine. `actionlint` was never run                          |
+| Reports of vulnerabilities         | Private vulnerability reporting is on since 2026-12-28, and `README.md` links to the form. There is no `SECURITY.md`. Nobody has sent a report to try it                                                                                                                                                       |
+| macOS                              | Its tests pass in CI. Open: `watch` for long or in a large repository; names that differ in case; links to a network path                                                                                                                                                                                      |
+| Firefox on Linux                   | `page.goto` hung in 2 of 56 scenarios with `serve --ui`, nobody knows why, see [below](#what-ci-has-shown)                                                                                                                                                                                                     |
+| Safari, released Firefox and Edge  | Tried were WebKit, Firefox and Chromium of Playwright, and the browser in the Claude app; on Linux only the first three                                                                                                                                                                                        |
+| A screen reader                    | Names and roles are there, but nobody has listened to the page. The graph is a canvas; the list next to it has the same files                                                                                                                                                                                  |
+| Claude Code or an editor as client | Claude Code 2.1.233 used the five tools without a language model, see [below](#what-was-tried-by-hand). Open: daily work, its own choice of a tool, tools over HTTP, Claude Desktop, VS Code                                                                                                                   |
+| Yarn and Bun                       | Yarn 1, 2 and 4 with Plug'n'Play work, really installed, see [below](#what-was-tried-by-hand). Open: a real project with it, and Bun. The links of Bun, and of Yarn without it, were made by hand                                                                                                              |
+| Downloading the model              | The installed package did it on Windows, see [below](#what-was-tried-by-hand). Open: Linux, macOS, a proxy, a connection that breaks off                                                                                                                                                                       |
+| Large repositories                 | Tried with 545 real and with 3000 generated files, see [below](#what-was-tried-by-hand). Open: a real one with thousands of files, too few inotify watches (`ENOSPC`), a network share                                                                                                                         |
+| A global installation              | `npm install --global` works on Windows, from a `.tgz` and from the registry of npm (0.1.0 and 0.2.0), see [below](#what-was-tried-by-hand). Open: Linux, macOS, pnpm with `--global`, the registry into a project; from the registry also `mcp`, the page in a browser, the model and the search with vectors |
+| `--version`                        | Done in `fe3f744`: `repo-intel --version` or `-V`, instead of a command. `pnpm test:package` asks the installed package for it                                                                                                                                                                                 |
 
 ### To publish 0.1.0
 
@@ -456,37 +458,40 @@ Done on the same day, each with a yes of the owner:
 3. **npm:** [`@laden-st/repo-intel`](https://www.npmjs.com/package/@laden-st/repo-intel) 0.1.0 is the same `.tgz`, built from `d39408c`. What the registry delivers is equal to it, byte for byte.
 4. **Installed from the registry** on Windows 10, see [below](#what-was-tried-by-hand). Both guides and the table above say so.
 
-Still open:
-
-- An installation from the registry on Linux and macOS, with pnpm, and into a project.
-- `serve`, `mcp` and the model with the package from the registry. The trials of them below used a package that was built from `912dc83`.
-- Trusted publishing from GitHub Actions (OIDC), which the owner wants for the next versions. 0.1.0 was published by hand. Next to `ci.yml`, `.github/workflows` has `publish.yml` for it now, which has not run yet (ADR 48).
+What was open then is settled or listed for [0.2.0](#to-publish-020). 0.1.0 was published by hand; since 0.2.0, `publish.yml` stages the versions with trusted publishing (ADR 48).
 
 After the release, `99219b8` (2026-12-29) brought this file and the guides up to date.
 
 ### To publish 0.2.0
 
-Every commit, push, tag and publication needs its own yes of the owner.
+Done on 2026-12-29. Every commit, push, tag and publication needs its own yes of the owner, for the next version too.
 
-| Step                                             | State                                                                                                                   |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| **A:** web UI (ADR 47)                           | Pushed as `141d362` on 2026-12-29. All five checks of CI pass                                                           |
-| **B:** READMEs, guides, ADR 47 and 48, this file | Committed as `5b39070` on 2026-12-29, not pushed                                                                        |
-| **C:** `.github/workflows/publish.yml`           | Committed as `58a5770` on 2026-12-29, not pushed. Tried locally, never run on GitHub (ADR 48)                           |
-| **D:** the release                               | Prepared on 2026-12-29, not committed: `VERSION`, `CHANGELOG.md` and the documentation say 0.2.0. What is left is below |
+| Step                                             | State                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------- |
+| **A:** web UI (ADR 47)                           | Pushed as `141d362` on 2026-12-29. All five checks of CI pass                   |
+| **B:** READMEs, guides, ADR 47 and 48, this file | Pushed as `5b39070` on 2026-12-29                                               |
+| **C:** `.github/workflows/publish.yml`           | Pushed as `58a5770` on 2026-12-29. Its first run, for `v0.2.0`, passed (ADR 48) |
+| **D:** the release                               | Pushed as `14b98d3` on 2026-12-29, then tagged and published, see below         |
 
-Left for step D, in this order:
+Step D, in this order:
 
-1. Commit D, and push B, C and D. All five checks of CI have to pass for the last commit.
-2. If the release is on another day (UTC) than `CHANGELOG.md` says, correct the date there, and commit and push that too.
-3. The setting on npmjs.com, on the same day (ADR 48).
-4. The tag `v0.2.0`, which starts `publish.yml` for the first time.
-5. Approve the staged package on npm, and publish the draft on GitHub.
+1. **Commit and CI:** B, C and D are pushed. All five checks passed for `14b98d3`, Windows at the second attempt, see [What CI has shown](#what-ci-has-shown).
+2. **The tag:** `v0.2.0` is annotated, its object is `21d94b3`, and it points to `14b98d3`. It started `publish.yml` for the first time: run [52513028721](https://github.com/laden-st/repo-intel/actions/runs/52513028721), all three jobs passed.
+3. **npm:** the workflow staged [`@laden-st/repo-intel`](https://www.npmjs.com/package/@laden-st/repo-intel) 0.2.0 with the id `024fcaaf-f4cf-4b19-a5ff-1106a14cebc4`, and the owner approved it on npmjs.com with the second factor. `latest` is `0.2.0`.
+4. **GitHub:** the owner published the draft of the [release](https://github.com/laden-st/repo-intel/releases/tag/v0.2.0), with the `.tgz` and `SHA256SUMS.txt`. It is the latest one.
+5. **The same file in both places:** the `.tgz` of npm and that of GitHub have the SHA-256 `5cd4f15e1d8fbfd11aa22ced7d1363514a6cd525656992c6982420c03fdc9779`. npm has a provenance for it (SLSA v1), which names `publish.yml`, `refs/tags/v0.2.0` and `14b98d3`.
+6. **Installed from the registry** on Windows 10 on 2026-12-30, see [below](#what-was-tried-by-hand).
+7. **On npmjs.com,** seen in a screenshot and confirmed by the owner on 2026-12-30: the Trusted Publisher (`publish.yml`, only `npm stage publish`) has the status `Valid`, and a green mark for the provenance is next to `0.2.0`. The owner has saved "Publishing access" as "Require two-factor authentication and disallow bypass 2fa tokens (recommended)".
+
+Still open:
+
+- **The provenance:** it was read, but its signatures were not checked (`npm audit signatures`).
+- **An installation from the registry** on Linux and macOS, with pnpm, and into a project.
+- **With the package from the registry:** `mcp`, the page in a browser, the download of the model and the search with vectors. The trials of `mcp` and the model below used a package that was built from `912dc83`.
 
 **Step A** changed 12 files, all in `packages/web`: type-only imports are off by default, more than 100 indexed files begin with "Start here", and Search and Symbols have examples. On Windows 10, `pnpm typecheck`, `pnpm lint` and `pnpm build` ended with exit 0, and the tests had 417 pass, 0 fail,
 36 skipped. The browsers had 72 of 72, 12 scenarios with 2 ways to serve in each of three. Those of Firefox ran with a copy of the browser, because it does not start from its usual place inside of the Claude app (see [M2](#m2-done)), so `pnpm e2e` as one command was not green here. In CI it was.
 
-- **The documentation is ahead of npm:** the READMEs and the guides on `main` describe the page of 0.2.0 as soon as step B is pushed, while npm still has 0.1.0, whose README links to them.
 - **Known, and no reason to wait:**
   - `isSameIndex()` in `examples.tsx` compares lists of paths that are joined with line breaks. A name with a line break in it, which Windows does not allow, could make two different lists look the same. Then the examples would not be looked for again.
   - The filter looks for a part of the path, so a folder of "Start here" can bring files of other folders (ADR 47).
@@ -496,12 +501,14 @@ Left for step D, in this order:
 
 ### What was tried by hand
 
-On 2026-12-28, on Windows 10 with Node.js 26.15.1, for `912dc83`; only the installation from the registry was for `d39408c`. No bug was found in the code. What is still open is in the table above.
+On 2026-12-28, on Windows 10 with Node.js 26.15.1, for `912dc83`; only the installations from the registry were for the released packages, that of 0.2.0 on 2026-12-30. No bug was found in the code. What is still open is in the table above.
 
 With the installed package:
 
 - **`npm install --global --ignore-scripts`** of the `.tgz`, npm 11.21.3: 57 packages, 502 MB. `repo-intel --version` answered in Git Bash, PowerShell and cmd.
-- **From the registry:** `npm install --global --ignore-scripts @laden-st/repo-intel@0.1.0`, npm 11.21.3: 57 packages. `--version`, and `index --no-vectors --offline` and `status` on a copy of the fixture, ended with exit 0.
+- **0.1.0 from the registry:** `npm install --global --ignore-scripts @laden-st/repo-intel@0.1.0`, npm 11.21.3: 57 packages. `--version`, and `index --no-vectors --offline` and `status` on a copy of the fixture, ended with exit 0.
+- **0.2.0 from the registry,** on 2026-12-30, installed the same way: 57 packages. `--version` said `repo-intel 0.2.0`; `index --no-vectors --offline` (23 files) and `status` on a copy of the fixture ended with exit 0. `serve --ui --offline --no-vectors` was started with `node` and the file of the package, not with the
+  command `repo-intel`: `/api/health` answered `{"ok":true,"version":"0.2.0"}`, `GET /` answered 200, and Ctrl+C ended it with exit 0 and a free port. No browser opened the page. The package was uninstalled afterwards.
 - **The model** was downloaded into an empty `--cache-dir`: 5 files, 23,685,697 bytes. With indexing the fixture, it took 30.0 s. After that, `search --offline` was `hybrid`.
 - **Claude Code 2.1.233,** one run of `claude -p` over stdio on the fixture, with prepared arguments: `search_code`, `find_symbol`, `trace_dependencies`, `resolve_export`, `find_cycles` and `repo-intel://status` answered right,
   in 8.2 s and without a refused permission. `"command": "repo-intel"` is enough on Windows if Node.js 26.15.1 is in the `PATH` of Claude Code.
@@ -520,12 +527,20 @@ Other programs ran at the same time, so the times only show the order of magnitu
 
 ### What CI has shown
 
-The last run is [52497896694](https://github.com/laden-st/repo-intel/actions/runs/52497896694) of 2026-12-29, for `141d362`. All five checks passed, macOS at the second attempt: for the first, GitHub had no machine within 15 minutes and cancelled that check before its first step. On Linux, 443 tests passed,
+**The run for 0.2.0** is [52508877337](https://github.com/laden-st/repo-intel/actions/runs/52508877337) of 2026-12-29, for `14b98d3`. All five checks passed, Windows at the second attempt; only that check was started again. On Linux, 443 tests passed, 0 failed and 10 were skipped, on Windows it was 417, 0 and 36, and on macOS 440, 0 and 13.
+`pnpm test:package` passed 7 of 7 on each of them, and the browsers passed all 72 scenarios.
+
+The first attempt on Windows failed in one test, "a file that crashes the parser costs neither the index nor another crash", at `crash.test.ts:50`: the process that parses ended with `0xC0000005` (access violation) and not with `0xC00000FD` (stack overflow). The command itself ended with 0 and said that it goes on without
+the file, as it should. The cause is not known, see [Open risks](#open-risks).
+
+**The first run of `publish.yml`** is [52513028721](https://github.com/laden-st/repo-intel/actions/runs/52513028721) of 2026-12-29, for the tag `v0.2.0`. All three jobs passed at the first attempt: "Build and test" on Linux with 443 pass, 0 fail, 10 skipped and 7 of 7 in `pnpm test:package`, "Stage on npm" with OIDC, and "Draft the release on GitHub".
+
+The run for step A is [52497896694](https://github.com/laden-st/repo-intel/actions/runs/52497896694) of 2026-12-29, for `141d362`. All five checks passed, macOS at the second attempt: for the first, GitHub had no machine within 15 minutes and cancelled that check before its first step. On Linux, 443 tests passed,
 0 failed and 10 were skipped, on Windows it was 417, 0 and 36, and the browsers passed all 72 scenarios. The numbers of macOS were not looked up. Compared with the table below, there are 13 more tests in web and 4 more scenarios.
 
 The run before it, [52489610267](https://github.com/laden-st/repo-intel/actions/runs/52489610267) for `99219b8`, passed with the numbers of the table, macOS at the second attempt for the same reason.
 
-The run for the release is [52287158135](https://github.com/laden-st/repo-intel/actions/runs/52287158135) of 2026-12-28, for `d39408c`, with Node.js 26.15.1. All five checks passed, the one on macOS at the second attempt: for the first, GitHub had no machine. It was the same in the run before it,
+The run for 0.1.0 is [52287158135](https://github.com/laden-st/repo-intel/actions/runs/52287158135) of 2026-12-28, for `d39408c`, with Node.js 26.15.1. All five checks passed, the one on macOS at the second attempt: for the first, GitHub had no machine. It was the same in the run before it,
 [52270003315](https://github.com/laden-st/repo-intel/actions/runs/52270003315) for `912dc83`. The first green one was [52254218460](https://github.com/laden-st/repo-intel/actions/runs/52254218460) for `75d7c79`. All these had the same numbers:
 
 | Check                                                              | Linux (Ubuntu 26.04)                                   | Windows (Server 2025)                                  | macOS 26 (arm64)                                       |
@@ -607,7 +622,7 @@ command on. No agents otherwise.
 | `MAX_FILE_BYTES`     | Stays at 2 MiB. No finding speaks against it, and the 60 s limit for a file is tuned to it |
 | `MAX_RESOURCE_CHARS` | Stays at 1,000,000 on purpose                                                              |
 | Dependencies         | `playwright` 1.63.0 since M2. Nothing else                                                 |
-| Our own              | 0.2.0, in `core/src/version.ts`; not released yet                                          |
+| Our own              | 0.2.0, in `core/src/version.ts`; released on 2026-12-29                                    |
 
 ## Where things can be checked
 
@@ -620,14 +635,16 @@ command on. No agents otherwise.
 
 ## Decisions of the owner
 
-| Needed  | Question                       | Recommendation                                                                         |
-| ------- | ------------------------------ | -------------------------------------------------------------------------------------- |
-| settled | Will there be a GitHub remote? | Yes, a public one since 2026-12-27, see [What CI has shown](#what-ci-has-shown)        |
-| settled | When is the package published? | 0.1.0 on 2026-12-28, see [To publish 0.1.0](#to-publish-010). The next one needs a yes |
-| settled | How is 0.2.0 published?        | Staged by a workflow and approved by the owner (ADR 48)                                |
+| Needed  | Question                       | Recommendation                                                                                                 |
+| ------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| settled | Will there be a GitHub remote? | Yes, a public one since 2026-12-27, see [What CI has shown](#what-ci-has-shown)                                |
+| settled | When is the package published? | 0.1.0 on 2026-12-28 and 0.2.0 on 2026-12-29, see [To publish 0.2.0](#to-publish-020). The next one needs a yes |
+| settled | How is 0.2.0 published?        | Staged by a workflow and approved by the owner, on 2026-12-29 (ADR 48)                                         |
 
 ## Open risks
 
+- **To do: find out why the parser once ended with `0xC0000005` on Windows.** It happened in CI on 2026-12-29, for `14b98d3`, at `crash.test.ts:50`, see [What CI has shown](#what-ci-has-shown). The second attempt passed. Do not write it off as a flaky test, and do not just allow the second code there: it may be the same
+  stack overflow, reported in another way, but a rare memory error in the native parser is not ruled out. A start would be to parse the file of the test many times on Windows, count the exit codes, and take a dump of a process that ends with `0xC0000005`.
 - The figures from earlier sessions (1,819 restored links, 156 of 365 files, 22 minutes of embedding, 1 s for 20
   searches) were not measured again: the monorepos are not on this machine where it was searched for them.
 - `oxc-resolver` is trusted in the points that were tried with 11.25.1, see the weak spots of M1.
