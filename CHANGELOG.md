@@ -3,6 +3,26 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). How the work went is in [docs/PROGRESS.md](docs/PROGRESS.md), and the reasons for the design are in
 [docs/DECISIONS.md](docs/DECISIONS.md).
 
+## [0.2.1] - 2026-12-31
+
+One fix for repositories that are made to hold up the scan. The commands, the HTTP API, MCP and the web UI are the same as in 0.2.0.
+
+### Fixed
+
+- **A package in `extends` of a `tsconfig.json` could hold up the scan** (denial of service). If it had two links to its own directory, or named that directory in different case where case does not matter, a file with imports took
+  60 seconds and was left out as timed out. Many entries in `extends` that led to the same long chain of packages were slow too. Nothing outside of the repository was read. Now a `tsconfig.json` with a package that comes back to
+  itself like this is reported as one that could not be loaded, its path aliases are not applied, and the files themselves are indexed ([ADR 11](docs/DECISIONS.md)). A long chain is followed only once, and only up to a limit.
+- **Files that an older version left out for this reason are parsed again.** For that, the version of the indexer went from `"8"` to `"9"`, so the first `index` after the update parses every file once. Pieces of code that come out
+  the same keep their vectors. The files that had timed out are cut anew.
+
+### Known limitations
+
+- **Those of [0.2.0](https://github.com/laden-st/repo-intel/releases/tag/v0.2.0)** are still there. The [guide](docs/GUIDE.md#what-has-not-been-tested) lists what has not been tested.
+- **The warning about such a `tsconfig.json` can come late.** If the index was made by an older version, `index` and `status` show it only after a file is added, removed or renamed, or a configuration changes. Imports are
+  resolved correctly before that too, and a new index has the warning at once.
+- **On Windows, the parser once ended with `0xC0000005`** instead of the usual code of a stack overflow, in a test in CI. It did not happen again in more than 1200 crashes made on purpose, and the cause is not known. `index` goes on
+  without the file in both cases.
+
 ## [0.2.0] - 2026-12-29
 
 The web UI is easier to begin with, above all in a larger repository. Nothing changes for the command line, the HTTP API and MCP.
@@ -64,5 +84,6 @@ The first release: the package `@laden-st/repo-intel` with the command `repo-int
 - **Not tested,** among other things: Safari and the released versions of Firefox and Edge, a screen reader, Bun, network shares, and real projects with thousands of files. The
   [guide](docs/GUIDE.md#what-has-not-been-tested) has the whole list.
 
+[0.2.1]: https://github.com/laden-st/repo-intel/releases/tag/v0.2.1
 [0.2.0]: https://github.com/laden-st/repo-intel/releases/tag/v0.2.0
 [0.1.0]: https://github.com/laden-st/repo-intel/releases/tag/v0.1.0

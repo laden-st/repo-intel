@@ -2,7 +2,7 @@
 
 Русская версия: [GUIDE.ru.md](GUIDE.ru.md).
 
-This guide covers version 0.2.0. It starts with the installation and ends with every option, error and limit. For a short overview, see the
+This guide covers version 0.2.1. It starts with the installation and ends with every option, error and limit. For a short overview, see the
 [README](../README.md). For the reasons behind the design, see the [decision records](DECISIONS.md), quoted here as "ADR 12" and so on.
 
 If you only want to try it, the [quick start](#quick-start-5-minutes) is enough.
@@ -141,7 +141,7 @@ pnpm add --ignore-scripts @laden-st/repo-intel                 # in a project, t
 The check has to print this:
 
 ```text
-repo-intel 0.2.0
+repo-intel 0.2.1
 ```
 
 > **Use the runner of the package manager that did the installation.** On Windows, `npx repo-intel` fails with `Cannot find module` in a project where pnpm installed the package,
@@ -170,7 +170,7 @@ graphics cards (CUDA).
 ### Another package with the same command
 
 Two other projects on npm also install a command called `repo-intel`: `@metaframelabs/repo-intelligence` and `@ekaone/repo-intel`. They have nothing to do with this one.
-**Only one of the three can be installed globally.** If `repo-intel --version` prints anything but `repo-intel 0.2.0`, you have probably started another one.
+**Only one of the three can be installed globally.** If `repo-intel --version` prints anything but `repo-intel 0.2.1`, you have probably started another one.
 
 Ways around it:
 
@@ -192,7 +192,7 @@ cd dist/npm
 pnpm pack
 ```
 
-This makes `laden-st-repo-intel-0.2.0.tgz` in `dist/npm`. In the [commands above](#install-the-package), the path of this file takes the place of `@laden-st/repo-intel`.
+This makes `laden-st-repo-intel-0.2.1.tgz` in `dist/npm`. In the [commands above](#install-the-package), the path of this file takes the place of `@laden-st/repo-intel`.
 
 ### Run it from a checkout
 
@@ -1252,7 +1252,7 @@ All are `GET` unless it says otherwise.
 
 | Route                                                                                  | Parameters (`*` is required)                          | Answer                                                                               |
 | -------------------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `/api/health`                                                                          | –                                                     | `{"ok":true,"version":"0.2.0"}`                                                      |
+| `/api/health`                                                                          | –                                                     | `{"ok":true,"version":"0.2.1"}`                                                      |
 | `/api/status`                                                                          | –                                                     | As `status --json`                                                                   |
 | `/api/search`                                                                          | `q`\*, `limit` (1–100), `path`, `lang`, `ftsOnly`     | As `search --json`                                                                   |
 | `/api/symbols`                                                                         | `q`\*, `limit` (1–500)                                | As `symbol --json`                                                                   |
@@ -1758,7 +1758,7 @@ Please [report it privately](https://github.com/laden-st/repo-intel/security/adv
 Start with these two:
 
 ```sh
-repo-intel --version       # must say: repo-intel 0.2.0
+repo-intel --version       # must say: repo-intel 0.2.1
 repo-intel status          # what the index has, and what is broken
 ```
 

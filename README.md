@@ -75,7 +75,7 @@ pnpm add --ignore-scripts @laden-st/repo-intel                  # then: pnpm exe
   one of the three can be installed globally. Next to one of them, install this package in a project.
 - **`npx` or `pnpm exec`:** use the one that belongs to the installation. On Windows, `npx repo-intel` fails where pnpm installed the package.
 - **From source:** with pnpm 11, run `pnpm install` and `pnpm build` in this repository, then `pnpm pack` in `dist/npm`. It makes
-  `laden-st-repo-intel-0.2.0.tgz`, whose path takes the place of `@laden-st/repo-intel` above.
+  `laden-st-repo-intel-0.2.1.tgz`, whose path takes the place of `@laden-st/repo-intel` above.
 
 ## Commands
 

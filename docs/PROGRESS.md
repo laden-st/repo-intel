@@ -10,7 +10,7 @@ before every commit (ADR 46) and the name `@laden-st/repo-intel` with the metada
 **Released:** 0.2.0, on 2026-12-29, from `14b98d3` with the tag `v0.2.0` (tag object `21d94b3`): on [GitHub](https://github.com/laden-st/repo-intel/releases/tag/v0.2.0), where it is the latest release, and on
 [npm](https://www.npmjs.com/package/@laden-st/repo-intel), where `latest` is `0.2.0`. `publish.yml` staged it, and the owner approved it. What was done, and what is still open, is in [To publish 0.2.0](#to-publish-020).
 
-**In work:** two of the [six small debts](#the-six-debts-after-020) that were looked at after 0.2.0, done on 2026-12-30: a package in `extends` can no longer hold up the scan (ADR 11), and the second test in `crash.test.ts` prints its exit codes. `INDEXER_VERSION` is `"9"` for the first one since 2026-12-31. The commit needs a yes of the owner. Neither is in 0.2.0. The search for the crash with `0xC0000005` on Windows ended on 2026-12-30 without finding the cause, see [Open risks](#open-risks).
+**In work:** 0.2.1, a patch release, is prepared since 2026-12-31 and not committed, see [To publish 0.2.1](#to-publish-021). It brings two of the [six small debts](#the-six-debts-after-020) that were looked at after 0.2.0, done on 2026-12-30: a package in `extends` can no longer hold up the scan (ADR 11), and the second test in `crash.test.ts` prints its exit codes. `INDEXER_VERSION` is `"9"` for the first one since 2026-12-31. Both are pushed as `7477ea1`, and all five checks of CI passed at the first attempt, run [52935582193](https://github.com/laden-st/repo-intel/actions/runs/52935582193). Neither is in 0.2.0. The search for the crash with `0xC0000005` on Windows ended on 2026-12-30 without finding the cause, see [Open risks](#open-risks).
 
 The repository is public since 2026-12-27: <https://github.com/laden-st/repo-intel>. CI runs there. For `fc86d0e` (2026-12-30), all five checks of `ci.yml` passed at the first attempt; in the three runs after it, GitHub had no machine with macOS, see [What CI has shown](#what-ci-has-shown).
 
@@ -433,7 +433,7 @@ what is "not verified" there can be settled here.
 | **`@laden-st/repo-intel` on npm**  | Done: 0.2.0 is `latest` since 2026-12-29, staged by `publish.yml`, see [below](#to-publish-020). On 2026-12-30 the Trusted Publisher was `Valid`, npmjs.com showed the provenance, and tokens that bypass 2FA are disallowed. `npm audit signatures` passed on the same day, see [below](#what-was-tried-by-hand)                                                                                           |
 | A real language model              | `explain_with_llm` worked with DeepSeek, see [below](#what-was-tried-by-hand). Open: other services, errors of a real one, long answers, a call from Claude Code                                                                                                                                                                                                                                            |
 | The documentation                  | Done and pushed in `912dc83`. The README of the package links to the guides on `main`, and they are there                                                                                                                                                                                                                                                                                                   |
-| CI on GitHub                       | All five checks pass for `14b98d3`, Windows at the second attempt, and for `fc86d0e`; `publish.yml` ran for `v0.2.0`, see [below](#what-ci-has-shown). Open, with low priority: the [crash with `0xC0000005`](#open-risks) on Windows, seen once. One test of `watch` can still fail on a busy machine. `actionlint` was never run                                                                          |
+| CI on GitHub                       | All five checks pass for `14b98d3`, Windows at the second attempt, and for `fc86d0e` and `7477ea1` at the first; `publish.yml` ran for `v0.2.0`, see [below](#what-ci-has-shown). Open, with low priority: the [crash with `0xC0000005`](#open-risks) on Windows, seen once. One test of `watch` can still fail on a busy machine. `actionlint` was never run                                               |
 | Reports of vulnerabilities         | Private vulnerability reporting is on since 2026-12-28, and `README.md` links to the form. There is no `SECURITY.md`. Nobody has sent a report to try it                                                                                                                                                                                                                                                    |
 | macOS                              | Its tests pass in CI. Open: `watch` for long or in a large repository; names that differ in case; links to a network path                                                                                                                                                                                                                                                                                   |
 | Firefox on Linux                   | `page.goto` hung in 2 of 56 scenarios with `serve --ui`, nobody knows why, see [below](#what-ci-has-shown)                                                                                                                                                                                                                                                                                                  |
@@ -521,9 +521,26 @@ Looked at on 2026-12-30, for `8179051`. Two were worth a change:
 - **Weak:** after such an update, the warning about the `tsconfig.json` that could not be loaded is missing in `index` and `status` until a file is added, removed or renamed, or a configuration changes. `finish()` in `indexer.ts` stores the list of these files only if the state of the tree has changed, and a new
   version does not count as that. It is the same in every version so far. A new index has the warning.
 - **Also weak:** nobody else has reviewed the change.
-- **Checks** on Windows 10: `pnpm typecheck` and `pnpm lint` ended with exit 0, and the tests of core, cli, mcp, server and web had 301 + 33 + 25 + 28 + 33 = 420 pass, 0 fail, 36 skipped. Linux and macOS have not run it.
+- **Checks** on Windows 10: `pnpm typecheck` and `pnpm lint` ended with exit 0, and the tests of core, cli, mcp, server and web had 301 + 33 + 25 + 28 + 33 = 420 pass, 0 fail, 36 skipped. In CI they passed on Linux and macOS too, see [What CI has shown](#what-ci-has-shown).
 - **The same checks with version `"9"`:** in the run of all packages at once, one test of core failed: "a journal that cannot be read ends the scan, and not the program", which gives a process 0.3 s to start. By itself, `isolated.test.ts` passed, and so did all of core: 301 pass, 0 fail, 11 skipped. The other four
   packages had no failure.
+
+### To publish 0.2.1
+
+Prepared on 2026-12-31. Every commit, push, tag and publication needs its own yes of the owner.
+
+| Step                                                                                       | State                                                                                                                           |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| **A:** the fix of debt 4, `INDEXER_VERSION` `"9"`                                          | Pushed as `7477ea1` on 2026-12-31. All five checks of CI passed at the first attempt                                            |
+| **B:** `version.ts`, `CHANGELOG.md`, the version in `README.md` and both guides, this file | Prepared here, not committed                                                                                                    |
+| **C:** commit and push of B, then CI                                                       | Open. All five checks have to pass                                                                                              |
+| **D:** the tag `v0.2.1`, which starts `publish.yml`                                        | Open. The Trusted Publisher on npmjs.com is `Valid` already. The date in `CHANGELOG.md` has to be the day of the release in UTC |
+| **E:** npm                                                                                 | Open. The owner approves the staged version with the second factor                                                              |
+| **F:** GitHub                                                                              | Open. The owner publishes the draft of the release                                                                              |
+| **G:** a short trial of 0.2.1 from the registry                                            | Open. After it, this file and the guides are brought up to date                                                                 |
+
+- **Checks of B** on Windows 10: `pnpm typecheck` and `pnpm lint` ended with exit 0, and `pnpm test:package` passed 7 of 7. In the run of all packages at once, the same test of core as [before](#the-six-debts-after-020) failed, "a journal that cannot be read ends the scan, and not the program". Core by itself had no failure, which makes
+  420 pass, 0 fail, 36 skipped.
 
 ### What was tried by hand
 
@@ -567,7 +584,10 @@ the file, as it should. The cause is not known, see [Open risks](#open-risks).
 
 **The runs since** are of 2026-12-30. [52721619465](https://github.com/laden-st/repo-intel/actions/runs/52721619465) for `fc86d0e` passed all five checks at the first attempt. [52726390832](https://github.com/laden-st/repo-intel/actions/runs/52726390832) for `8df3e6d` and
 [52728992667](https://github.com/laden-st/repo-intel/actions/runs/52728992667) for `f71c2b7` count as failed only because GitHub had no machine with macOS and cancelled that check; the other four passed, and neither was started again. These two commits only added and changed a temporary workflow. On Windows, all three had 417 pass, 0 fail, 36 skipped.
-[52750067100](https://github.com/laden-st/repo-intel/actions/runs/52750067100) for `8179051` ended in the same way: macOS was cancelled after 15 minutes in the queue, before its tests, and the other four passed. So nothing after `fc86d0e` has run on macOS.
+[52750067100](https://github.com/laden-st/repo-intel/actions/runs/52750067100) for `8179051` ended in the same way: macOS was cancelled after 15 minutes in the queue, before its tests, and the other four passed. So nothing between `fc86d0e` and `7477ea1` has run on macOS.
+
+**The run for the fix in `extends`** is [52935582193](https://github.com/laden-st/repo-intel/actions/runs/52935582193) of 2026-12-31, for `7477ea1`. All five checks passed at the first attempt. On Linux, 446 tests passed, 0 failed and 10 were skipped, on Windows it was 420, 0 and 36, and on macOS 443, 0 and 13. `pnpm test:package` passed 7 of 7 on each of them, and the browsers passed all 72 scenarios.
+The three new tests in `resolve.test.ts` passed on all three systems. The second test in `crash.test.ts` showed its three crashes: `0xC00000FD` each time on Windows, and `SIGSEGV` each time on Linux and macOS.
 
 **The search for `0xC0000005`** used that workflow, `diagnose-windows-crash.yml`, which was started by hand. It is deleted again; its last version is in `f71c2b7`. The file of the test was parsed again and again, with `oxc-parser` 0.164.0 and Node.js 26.15.1, and the exit codes were counted:
 
@@ -663,13 +683,13 @@ command on. No agents otherwise.
 
 | Item                 | Plan                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------ |
-| `INDEXER_VERSION`    | `"9"` since 2026-12-31, not released yet; `"8"` in 0.1.0 and 0.2.0                         |
+| `INDEXER_VERSION`    | `"9"` since 2026-12-31, for 0.2.1, not released yet; `"8"` in 0.1.0 and 0.2.0              |
 | Schema               | Stays at version 3. Nothing planned needs a column                                         |
 | Port                 | 4783 since M1 (ADR 36)                                                                     |
 | `MAX_FILE_BYTES`     | Stays at 2 MiB. No finding speaks against it, and the 60 s limit for a file is tuned to it |
 | `MAX_RESOURCE_CHARS` | Stays at 1,000,000 on purpose                                                              |
 | Dependencies         | `playwright` 1.63.0 since M2. Nothing else                                                 |
-| Our own              | 0.2.0, in `core/src/version.ts`; released on 2026-12-29                                    |
+| Our own              | 0.2.1, in `core/src/version.ts`, not released yet. The latest release is 0.2.0             |
 
 ## Where things can be checked
 
@@ -682,21 +702,21 @@ command on. No agents otherwise.
 
 ## Decisions of the owner
 
-| Needed  | Question                       | Recommendation                                                                                                 |
-| ------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| settled | Will there be a GitHub remote? | Yes, a public one since 2026-12-27, see [What CI has shown](#what-ci-has-shown)                                |
-| settled | When is the package published? | 0.1.0 on 2026-12-28 and 0.2.0 on 2026-12-29, see [To publish 0.2.0](#to-publish-020). The next one needs a yes |
-| settled | How is 0.2.0 published?        | Staged by a workflow and approved by the owner, on 2026-12-29 (ADR 48)                                         |
+| Needed  | Question                       | Recommendation                                                                                                                             |
+| ------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| settled | Will there be a GitHub remote? | Yes, a public one since 2026-12-27, see [What CI has shown](#what-ci-has-shown)                                                            |
+| settled | When is the package published? | 0.1.0 on 2026-12-28 and 0.2.0 on 2026-12-29, see [To publish 0.2.0](#to-publish-020). 0.2.1 is [prepared](#to-publish-021) and needs a yes |
+| settled | How is 0.2.0 published?        | Staged by a workflow and approved by the owner, on 2026-12-29 (ADR 48)                                                                     |
 
 ## Open risks
 
-- **Low priority: the parser once ended with `0xC0000005` on Windows, and nobody knows why.** It happened in CI on 2026-12-29, in the first attempt of [52508877337](https://github.com/laden-st/repo-intel/actions/runs/52508877337) for `14b98d3`, at `crash.test.ts:50`. That is 1 of the 13 times that the check on Windows
-  ran up to `f71c2b7`. `index` treats both codes the same and goes on without the file.
+- **Low priority: the parser once ended with `0xC0000005` on Windows, and nobody knows why.** It happened in CI on 2026-12-29, in the first attempt of [52508877337](https://github.com/laden-st/repo-intel/actions/runs/52508877337) for `14b98d3`, at `crash.test.ts:50`. That is 1 of the 15 times that the check on Windows
+  ran up to `7477ea1`. `index` treats both codes the same and goes on without the file.
   - **What was tried:** 0 of 100 crashes here and 0 of 1200 in CI had this code, see [What CI has shown](#what-ci-has-shown). From the 1000 without a debugger, it is rarer than about 0.3 % under these conditions, with a confidence of 95 %. The idea that the debugger hid a frequent failure was not confirmed.
   - **What is left:** it may be the same stack overflow, reported in another way, or a rare memory error in the native parser or in Node.js. Neither is proven or ruled out. Unlike the test, the runs in CI started `child.ts` without the command line and without the other tests next to it.
   - **What stays:** the assertion at `crash.test.ts:50` is as strict as before. Do not write the failure off as a flaky test, and do not just allow the second code there.
   - **What could help:** `oxc-parser` 0.165.1 does not fix the overflow. [oxc-project/oxc#28929](https://github.com/oxc-project/oxc/pull/28929) would limit the depth; then the test needs another way to crash the parser. On 2026-12-30 it was still open, in conflict with
-    the main branch and not updated since 2026-11-06, so do not wait for it. The second test in `crash.test.ts` now prints the exit codes of its three crashes. It does not check them, so look there for a `0xC0000005`.
+    the main branch and not updated since 2026-11-06, so do not wait for it. The second test in `crash.test.ts` now prints the exit codes of its three crashes; in the run for `7477ea1`, all were `0xC00000FD`. It does not check them, so look there for a `0xC0000005`.
 - The figures from earlier sessions (1,819 restored links, 156 of 365 files, 22 minutes of embedding, 1 s for 20
   searches) were not measured again: the monorepos are not on this machine where it was searched for them.
 - `oxc-resolver` is trusted in the points that were tried with 11.25.1, see the weak spots of M1.
