@@ -87,7 +87,13 @@ test("a scan with several crashes reports and stores the same as a scan without"
   // The first file of all, one in the middle and the last one.
   const crashing = ["a.ts", "src/features/evil.ts", "zz.ts"];
   for (const path of crashing) writeCrashingFile(repo, path);
-  const { scan, restarts } = await index(repo);
+  const { code, stdout, stderr } = await runCli("index", "--no-vectors", "--repo", repo, "--json");
+  // Only shown, with the exit codes: another one than for a stack overflow would go unnoticed here.
+  for (const line of stderr.split(/\r?\n/)) {
+    if (line.includes("The parser crashed on")) t.diagnostic(line);
+  }
+  assert.equal(code, 0, stderr);
+  const { scan, restarts } = IndexResultSchema.parse(JSON.parse(stdout));
   assert.equal(restarts, 3);
   assert.deepEqual([scan.indexed, scan.added, scan.unchanged, scan.parsed], [26, 26, 0, 26]);
   assert.ok(scan.hashed >= scan.parsed);

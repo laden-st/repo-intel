@@ -183,8 +183,17 @@
     exact name, or else the longest start. Only `./x` and `../x` are not checked against `paths` and `baseUrl`: the
     resolver looks there for `.x`, `.../x` and absolute paths as well.
   - Limits, since a small file could hold up the scan for minutes: 100 targets for one import, 100 different `rootDirs` and
-    100 suffixes, 10,000 keys in `exports` or `imports`, 10,000 paths behind one `tsconfig.json`, 8 marks (`?`, `#`) in a
-    path, 40 links on the way to a file. What has more is refused.
+    100 suffixes, 10,000 keys in `exports` or `imports`, 10,000 paths behind one `tsconfig.json`, 1000 behind one package in
+    `extends`, 8 marks (`?`, `#`) in a path, 40 links on the way to a file. What has more is refused.
+  - A package in `extends` that comes back to itself (since 2026-12-30): `isSafeConfig()` follows `tsconfig` and `main` from one
+    directory to the next. With two links to its own directory in a package, the paths doubled at every step, up to the 40 links,
+    so one small package held up the scan until the time limit of the file. Now every directory whose `package.json` leads on is
+    known by its real path, which also settles case and short names on Windows. Under a second name it makes the `tsconfig.json`
+    broken. It is not just skipped, because where `..` or a relative link behind a junction leads depends on the name, so the
+    second name would have to be checked as well. The limit of 1000 is for long chains without links: one of 1000 packages took
+    about a second, and a real package needs a few steps. What has been accepted for one `tsconfig.json` is not followed again for
+    its next `extends`, and all of it together counts against the 10,000. The price: a package whose `tsconfig` and `main` name
+    one directory in two ways, by a link or in other case, is refused if the `package.json` in there has one of these fields too.
 - **How the lookups were found:** with links to a local pipe under every name that seemed possible, with random repositories,
   and in reviews. The worst holes were names that our code and the resolver read in different ways. The options `symlinks: false`
   and `restrictions` do not keep the resolver from following a link.

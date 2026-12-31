@@ -104,8 +104,8 @@ The automated tests run on Linux, Windows and macOS. What is listed here was not
   answers were right. Not tried: working with it for longer, whether an assistant chooses the right tool by itself, tool calls over HTTP from Claude Code, and Claude Desktop, VS Code or another editor.
 - **Other language models than one of DeepSeek.** `explain_with_llm` was called once with `deepseek-flash`, and [it worked](#13-answers-of-a-language-model-explain_with_llm). Not tried: other
   services, errors of a real service, long answers, and a call from Claude Code.
-- **An installation from the npm registry on Linux and macOS.** On Windows 10, with Node.js 26.15.1 and npm 11.21.3, `npm install --global --ignore-scripts @laden-st/repo-intel@0.2.0` worked. Of the package from the
-  registry, only `--version`, `index --no-vectors --offline`, `status` and `serve --ui` were run. `serve --ui` was started with `node` and the file of the package, and only `/api/health` and `GET /` were requested. `mcp` and the download of the model were run only with a package built from the repository (`.tgz`). Installations into a directory were tried with npm and with pnpm, but only from a built `.tgz`. Not tried: any global installation on Linux and macOS, a global one with pnpm, one from the registry into a project, and, with the package from the registry, `mcp`, the download of the model, the web UI in a browser and vector search.
+- **An installation from the npm registry on Linux and macOS.** On Windows 10, with Node.js 26.15.1 and npm 11.21.3, `npm install --global --ignore-scripts @laden-st/repo-intel@0.2.0` worked. So did `npm install` from the
+  registry into an empty directory. There `npm audit signatures` confirmed the signatures of all 57 packages and the attestations of 25, `index --offline` made vectors with a model that was in the cache already, and `search` was hybrid. `mcp` answered over stdio with the five tools that need no language model, and the page of `serve --ui` worked in the Chromium of Playwright without an error. The download of the model was run only with a package built from the repository (`.tgz`), and so were installations with pnpm. Not tried with the package from the registry: anything on Linux and macOS, pnpm, an installation into an existing project, the download of the model into an empty cache, the web UI in Firefox and WebKit, and `explain_with_llm`. A global installation with pnpm was not tried at all.
 - **The download of the model on Linux and macOS** by the installed package. On Windows it loaded 5 files, 23.69 MB, into an empty cache; with indexing 23 files, that took 30 seconds. Not tried: a proxy, and a
   connection that breaks off.
 - **Real projects with Yarn Plug'n'Play, and Bun.** Small monorepos were made for the test and installed with the real Yarn 1, 2 and 4, with Plug'n'Play and so without `node_modules`. Imports between their packages led to the
@@ -431,7 +431,7 @@ The exit code of `index` is 0 all the same.
 
 ### Versions of the index
 
-The index has two versions: the schema of the database (now 3) and the version of the indexer (now 8, not shown). After an update of `repo-intel`:
+The index has two versions: the schema of the database (now 3) and the version of the indexer (now 9, not shown). After an update of `repo-intel`:
 
 - **A new indexer version:** the next `index` parses every file once. Pieces of code that come out the same keep their embeddings.
 - **An older schema:** `index` and `watch` migrate the database. Until then, all others say `The index has schema version X, but 3 is needed: index the repository again`.
@@ -1788,7 +1788,7 @@ repo-intel status          # what the index has, and what is broken
 | `Indexing timed out (no result within the time limit)`                            | The file took more than 60 seconds                                                    | The same                                                                                                           |
 | `The parser crashed on 50 files. They are marked and will be left out: …`         | Too many crashes in one run. For timeouts, the limit is 5                             | Run `index` again; it goes on after them                                                                           |
 | `The scan timed out while no file was being indexed (no progress for 60 s)`       | A very slow disk, or patterns in `.gitignore` or `repo-intel.json` that take for ever | Run it again. If it stays, look at those patterns                                                                  |
-| `Warning: …tsconfig.json: Could not be loaded; its path aliases are not applied`  | It is broken, or `extends` leads out of the repository                                | Repair it, or index the directory that contains everything                                                         |
+| `Warning: …tsconfig.json: Could not be loaded; its path aliases are not applied`  | It is broken, or `extends` leads out of the repository or back to itself              | Repair it, or index the directory that contains everything                                                         |
 | Windows: `.repo-intel` cannot be deleted                                          | `serve` or `mcp` has it open                                                          | Stop them. An MCP client that is running has started one                                                           |
 
 ### Missing or wrong answers

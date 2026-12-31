@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { renameSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -1085,6 +1085,88 @@ test("a tsconfig.json that comes back to itself through a link is broken", (t) =
       name,
     );
   }
+});
+
+test("a package in extends with two links to its own directory does not hold up the scan", (t) => {
+  // Each step would double the names of the directory, up to 40 links on the way: 2^40 of them.
+  const base = "node_modules/base";
+  const repo = createRepo(t, {
+    "tsconfig.json": '{"extends":"base"}',
+    "a.ts": 'import "./b";\n',
+    "b.ts": "",
+    [`${base}/package.json`]: '{"tsconfig":"./l","main":"./m"}',
+  });
+  assert.ok(createLinks(repo, { [`${base}/l`]: base, [`${base}/m`]: base }));
+  const startedAt = performance.now();
+  const resolver = createImportResolver(openRepoRoot(repo));
+  assert.deepEqual(resolver.resolve("a.ts", "./b", "static"), file("b.ts"));
+  assert.deepEqual(resolver.brokenConfigs(), ["tsconfig.json"]);
+  assert.equal(targetOf(indexRepo(t, repo).db, "a.ts"), "b.ts");
+  const elapsed = performance.now() - startedAt;
+  t.diagnostic(`${elapsed.toFixed(0)} ms`);
+  assert.ok(elapsed < 2000);
+});
+
+test("what a package in extends leads to by tsconfig and main is limited", (t) => {
+  const base = "node_modules/base";
+  const own = withPaths({ "@b": ["./src/b.ts"], "@deep": ["./b.ts"] });
+  const configsBrokenBy = (files: Record<string, Json>, extended: string[]) => {
+    const config = { extends: extended, ...own };
+    const repo = createJsonRepo(t, { ...files, "tsconfig.json": config });
+    const resolver = createImportResolver(openRepoRoot(repo));
+    const { path } = resolver.resolve("src/a.ts", "@b", "static");
+    const broken = resolver.brokenConfigs();
+    assert.equal(path, broken.length === 0 ? "src/b.ts" : null);
+    return broken;
+  };
+
+  // Two relative fields, and one that comes back without a link.
+  const usual = {
+    [`${base}/package.json`]: { tsconfig: "./lib", main: "./lib/main" },
+    [`${base}/lib/package.json`]: { main: "./main/index.js" },
+    [`${base}/lib/main/package.json`]: { main: ".." },
+  };
+  assert.deepEqual(configsBrokenBy(usual, ["base"]), []);
+
+  // What has been accepted is not looked at again, but the rest is.
+  const climbing = {
+    [`${base}/fine/package.json`]: { main: "./x" },
+    [`${base}/evil/package.json`]: { main: "../fine", tsconfig: "../../.." },
+  };
+  assert.deepEqual(configsBrokenBy(climbing, ["base/fine"]), []);
+  assert.deepEqual(configsBrokenBy(climbing, ["base/fine", "base/evil"]), ["tsconfig.json"]);
+
+  // 501 packages, each of which leads to the next one and to a file: 1003 paths. For 300 of them it is 601.
+  const chain = Array.from({ length: 501 }, (_, index) => [
+    `${base}/d${index}/package.json`,
+    { tsconfig: `../d${index + 1}`, main: "./index.js" },
+  ]);
+  const last = Array.from({ length: 300 }, (_, index) => `base/d${index + 201}`);
+  const repo = createJsonRepo(t, {
+    ...Object.fromEntries(chain),
+    "src/tsconfig.json": { extends: last, ...own },
+    "src/long/tsconfig.json": { extends: "base/d0", ...own },
+  });
+  const resolver = createImportResolver(openRepoRoot(repo));
+  assert.deepEqual(resolver.resolve("src/a.ts", "@deep", "static"), file("src/b.ts"));
+  assert.deepEqual(resolver.resolve("src/long/a.ts", "@deep", "static"), EXTERNAL);
+  assert.deepEqual(resolver.brokenConfigs(), ["src/long/tsconfig.json"]);
+});
+
+test("names that differ in case do not hold up the search for a package in extends", (t) => {
+  // Without a link, there would be 2^20 names where case does not matter.
+  const levels = Array.from({ length: 20 }, (_, index) => [
+    `node_modules/base${"/x".repeat(index)}/package.json`,
+    { tsconfig: "./X", main: "./x" },
+  ]);
+  const files = { ...Object.fromEntries(levels), "tsconfig.json": { extends: "base" } };
+  const repo = createJsonRepo(t, files);
+  const ignoresCase = existsSync(join(repo, "node_modules/BASE"));
+  const resolver = createImportResolver(openRepoRoot(repo));
+  const startedAt = performance.now();
+  assert.deepEqual(resolver.resolve("src/a.ts", "./b", "static"), file("src/b.ts"));
+  assert.ok(performance.now() - startedAt < 2000);
+  assert.deepEqual(resolver.brokenConfigs(), ignoresCase ? ["tsconfig.json"] : []);
 });
 
 test("a long chain of links does not hold up the scan", (t) => {

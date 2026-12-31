@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, join, posix, relative, resolve } from "node:path";
 
@@ -100,6 +100,8 @@ const MAX_TARGETS = 100;
 const MAX_KEYS = 10_000;
 /** Paths that one `tsconfig.json` can lead to. A project in `references` stands for four. */
 const MAX_CONFIG_PATHS = 10_000;
+/** Paths that `tsconfig` and `main` of one package in `extends` can lead to. A real one has a few. */
+const MAX_BASE_PATHS = 1000;
 /** In a directory that has both, editors and TypeScript use the first one. */
 const CONFIG_NAMES = ["tsconfig.json", "jsconfig.json"];
 
@@ -246,6 +248,8 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
   function isConfined(config: string): boolean {
     // It grows on the way.
     const files = new Set([config]);
+    // Only of this file: what another one leads to must not change the answer.
+    const accepted = new Set<string>();
     for (const file of files) {
       if (files.size > MAX_CONFIG_PATHS) return false;
       const content = readJson(file);
@@ -266,7 +270,7 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
         const isPath =
           typeof base !== "string" || base.startsWith(".") || PATH_SPECIFIER.test(base);
         if (isPath) paths.push(base);
-        else if (!isSafeBase(dirname(file), base)) return false;
+        else if (!isSafeBase(dirname(file), base, accepted)) return false;
         else for (const path of findBaseConfigs(dirname(file), base)) files.add(path);
       }
       for (const path of paths) {
@@ -285,9 +289,11 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
 
   /**
    * Whether the resolver may look for a package in `extends`. When it loads a `tsconfig.json`, it cannot be
-   * kept from any `node_modules` on the way up, so all of them up to the root are checked.
+   * kept from any `node_modules` on the way up, so all of them up to the root are checked. `accepted` is for
+   * `isSafeConfig()`.
    */
-  function isSafeBase(directory: string, base: string): boolean {
+  function isSafeBase(directory: string, base: string, accepted: Set<string>): boolean {
+    const isSafeTarget = (path: string) => isSafeConfig(path, accepted);
     // `#x` would lead through `imports` of a `package.json`, which nothing real needs here.
     // Of `x?y` and `x#y` it would open `x`.
     if (/[?#\0]/.test(base) || !base.isWellFormed()) return false;
@@ -295,30 +301,59 @@ export function createImportResolver(root: RepoRoot, heartbeat?: () => void): Im
     if (!isSafe(join(directory, "package.json"))) return false;
     // The package can be the one that the file is in.
     const own = findOwnPackage(directory);
-    if (own === null || (own && !isSafeSelf(own, base, isSafeConfig))) return false;
+    if (own === null || (own && !isSafeSelf(own, base, isSafeTarget))) return false;
     for (let parent = directory; ; parent = dirname(parent)) {
       const modules = join(parent, "node_modules");
-      if (!isSafeConfig(join(modules, base)) || !isSafePackage(modules, base, isSafeConfig)) {
+      if (!isSafeTarget(join(modules, base)) || !isSafePackage(modules, base, isSafeTarget)) {
         return false;
       }
       if (relativeInside(root.path, parent) === "") return true;
     }
   }
 
-  /** Like `isSafe()`, also for a directory whose `package.json` names the file, as it can in `extends`. */
-  function isSafeConfig(path: string): boolean {
+  /**
+   * Like `isSafe()`, also for a directory whose `package.json` names the file, as it can in `extends`.
+   *
+   * With links, a directory has any number of names, and two links to it in its own `package.json` double
+   * them at every step. So none may lead on under a second name. To skip it instead would not be safe: where
+   * `..` or a link behind a junction leads depends on the name.
+   *
+   * `accepted` has the paths that were found to be safe with all that they lead to, and gets those of this call.
+   */
+  function isSafeConfig(path: string, accepted: Set<string>): boolean {
     // It grows on the way.
     const paths = new Set([path]);
+    const directories = new Set<string>();
     for (const each of paths) {
+      if (paths.size > MAX_BASE_PATHS || accepted.size > MAX_CONFIG_PATHS) return false;
+      if (accepted.has(each)) continue;
       // For the root itself, the resolver also looks for `<root>.json` next to it.
       if (relativeInside(root.path, each) === "" || !isSafe(each)) return false;
       const manifest = readManifest(each);
       if (manifest === null) return false;
-      for (const field of [manifest?.["tsconfig"], manifest?.["main"]]) {
-        if (typeof field === "string") paths.add(resolve(join(each, field)));
-      }
+      const fields = [manifest?.["tsconfig"], manifest?.["main"]].filter(
+        (field) => typeof field === "string",
+      );
+      if (fields.length === 0) continue;
+      const directory = findRealPath(each);
+      if (directory === undefined || directories.has(directory)) return false;
+      directories.add(directory);
+      for (const field of fields) paths.add(resolve(join(each, field)));
     }
+    for (const each of paths) accepted.add(each);
     return true;
+  }
+
+  /** The one name of a place in the repository, also where case does not matter. */
+  function findRealPath(path: string): string | undefined {
+    const found = follow(path);
+    if (typeof found === "string") return undefined;
+    try {
+      // No link is left in it, so this looks at nothing outside.
+      return realpathSync.native(found.absolutePath);
+    } catch {
+      return undefined;
+    }
   }
 
   /** Whether the resolver may follow `exports` of a package in this `node_modules`. */
