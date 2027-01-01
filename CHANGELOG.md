@@ -3,7 +3,7 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). How the work went is in [docs/PROGRESS.md](docs/PROGRESS.md), and the reasons for the design are in
 [docs/DECISIONS.md](docs/DECISIONS.md).
 
-## [0.2.1] - 2026-12-31
+## [0.2.1] - 2027-01-01
 
 One fix for repositories that are made to hold up the scan. The commands, the HTTP API, MCP and the web UI are the same as in 0.2.0.
 
