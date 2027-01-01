@@ -303,6 +303,7 @@ pnpm --filter @repo-intel/web dev                               # the page, on h
 | `LICENSE`                                 | MIT. The licenses of what is in the page are in `THIRD_PARTY_NOTICES` of the package                     |
 | `.github/workflows/ci.yml`                | Checks on three systems, the package, the browser tests and `pnpm audit`                                 |
 | `.github/workflows/publish.yml`           | For the tag of a version: tests, stages the package on npm, drafts the release on GitHub                 |
+| `AGENTS.md`                               | Rules and orientation for coding agents: commands, invariants, where things are                          |
 | `CHANGELOG.md`                            | What a release brings, and its known limitations                                                         |
 | `docs/GUIDE.md`, `docs/GUIDE.ru.md`       | The user guide, in English and in Russian                                                                |
 | `docs/DECISIONS.md`                       | Architecture decision records                                                                            |
