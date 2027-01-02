@@ -61,11 +61,18 @@ export function createCoreIndexer(db: Database, root: RepoRoot): FileIndexer {
     },
 
     finish(treeState, heartbeat) {
-      if (treeState !== previousTreeState) {
+      // Another version can resolve the same imports differently, and find other files broken.
+      const state = `${INDEXER_VERSION}:${treeState}`;
+      if (state !== previousTreeState) {
         resolveStoredImports(heartbeat);
         writeState(db, "broken_configs", JSON.stringify(currentResolver().brokenConfigs()));
+      } else if (resolvedFiles.size > 0) {
+        // What was broken still is, but the resolver has only seen the files that were parsed. A new
+        // import in one of them can have led it to another broken file.
+        const broken = new Set([...readBrokenConfigs(db), ...currentResolver().brokenConfigs()]);
+        writeState(db, "broken_configs", JSON.stringify([...broken].toSorted()));
       }
-      writeState(db, "tree_state", treeState);
+      writeState(db, "tree_state", state);
 
       return readBrokenConfigs(db).map((path) => ({
         path,

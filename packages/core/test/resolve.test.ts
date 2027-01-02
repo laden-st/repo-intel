@@ -10,6 +10,7 @@ import { relativeInside } from "../src/fs/paths.ts";
 import { MAX_CONFIG_BYTES } from "../src/fs/policy.ts";
 import {
   getFileDependencies,
+  getIndexStatus,
   openRepoRoot,
   scanRepo,
   type Database,
@@ -1335,6 +1336,98 @@ test("a broken tsconfig.json is reported on every scan and disables only its ali
 
   writeRepoFile(repo, "tsconfig.json", "{}");
   assert.deepEqual(scan().warnings, []);
+});
+
+/** What `finish()` compares to see whether anything has changed since the scan before. */
+function treeStateOf(db: Database): string {
+  return String(
+    db.prepare("SELECT value FROM index_state WHERE key = 'tree_state'").get()?.["value"],
+  );
+}
+
+/** Makes the stored state look like that of 0.2.1, which did not put its version in front of the hash. */
+function dropVersionOfTreeState(db: Database): void {
+  db.exec(
+    "UPDATE index_state SET value = substr(value, instr(value, ':') + 1) WHERE key = 'tree_state'",
+  );
+  assert.match(treeStateOf(db), /^[0-9a-f]{64}$/);
+}
+
+test("an index of an older version gets the warnings that it did not store", (t) => {
+  const repo = createRepo(t, { "a.ts": 'import "./b";\n', "b.ts": "", "tsconfig.json": "{" });
+  const { db, vectors, scan } = indexRepo(t, repo);
+  db.exec("UPDATE index_state SET value = '[]' WHERE key = 'broken_configs'");
+  db.exec("UPDATE files SET indexer_version = 'older'");
+  dropVersionOfTreeState(db);
+  assert.deepEqual(getIndexStatus(db, vectors).brokenConfigs, []);
+
+  const { parsed, warnings } = scan();
+  assert.equal(parsed, 2);
+  assert.deepEqual(warnings, [
+    { path: "tsconfig.json", message: "Could not be loaded; its path aliases are not applied" },
+  ]);
+  assert.deepEqual(getIndexStatus(db, vectors).brokenConfigs, ["tsconfig.json"]);
+});
+
+test("an index of an older version loses the warnings that are not true any more", (t) => {
+  const repo = createRepo(t, { "a.ts": 'import "./b";\n', "b.ts": "", "tsconfig.json": "{" });
+  const { db, vectors, scan } = indexRepo(t, repo);
+  db.exec(`UPDATE index_state SET value = '["gone/tsconfig.json","tsconfig.json"]'
+           WHERE key = 'broken_configs'`);
+  dropVersionOfTreeState(db);
+
+  const { parsed, warnings } = scan();
+  assert.equal(parsed, 0);
+  assert.deepEqual(
+    warnings.map(({ path }) => path),
+    ["tsconfig.json"],
+  );
+  assert.deepEqual(getIndexStatus(db, vectors).brokenConfigs, ["tsconfig.json"]);
+});
+
+test("the first import next to a broken tsconfig.json adds a warning and keeps the others", (t) => {
+  const repo = createRepo(t, {
+    "one/a.ts": 'import "./b";\n',
+    "one/tsconfig.json": "{",
+    "two/a.ts": "export {};\n",
+    "two/tsconfig.json": "{",
+  });
+  const { db, vectors, scan } = indexRepo(t, repo);
+  assert.deepEqual(getIndexStatus(db, vectors).brokenConfigs, ["one/tsconfig.json"]);
+  const before = treeStateOf(db);
+
+  writeRepoFile(repo, "two/a.ts", 'import "./b";\n');
+  const { parsed, warnings } = scan();
+  assert.equal(parsed, 1, "two/a.ts alone");
+  assert.equal(treeStateOf(db), before, "the content of a source file does not count");
+  const both = ["one/tsconfig.json", "two/tsconfig.json"];
+  assert.deepEqual(
+    warnings.map(({ path }) => path),
+    both,
+  );
+  assert.deepEqual(getIndexStatus(db, vectors).brokenConfigs, both);
+});
+
+test("a scan without changes parses nothing and keeps the list of broken configurations", (t) => {
+  const repo = createRepo(t, {
+    "one/a.ts": 'import "./b";\n',
+    "one/tsconfig.json": "{",
+    "two/a.ts": 'import "./b";\n',
+    "two/tsconfig.json": "{",
+  });
+  const { db, vectors, scan } = indexRepo(t, repo);
+  const before = treeStateOf(db);
+  const both = ["one/tsconfig.json", "two/tsconfig.json"];
+  assert.deepEqual(getIndexStatus(db, vectors).brokenConfigs, both);
+
+  const { parsed, warnings } = scan();
+  assert.equal(parsed, 0);
+  assert.deepEqual(
+    warnings.map(({ path }) => path),
+    both,
+  );
+  assert.deepEqual(getIndexStatus(db, vectors).brokenConfigs, both);
+  assert.equal(treeStateOf(db), before);
 });
 
 test("an aborted scan does not leave stale import targets behind", (t) => {

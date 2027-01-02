@@ -232,14 +232,17 @@
   `package.json` and, at the root, of `pnpm-workspace.yaml` and `repo-intel.json`, up to 1 MiB, and the stat data of other JSON files. If the hash differs from the one the stored targets were resolved against, all imports in files that were not
   parsed are resolved again from their stored specifier. The stored hash is deleted when a scan writes its
   first file and written back at the end.
+- **Since 2027-01-02,** the hash is stored as `INDEXER_VERSION:treeState`, so a new version counts as a change too. Every time that all imports are resolved, the list of configurations that could not be loaded
+  (`broken_configs`) is replaced. If nothing differs but files were parsed, what the resolver found broken for these files is added to the list, and nothing is taken out.
 - **Why:** a new, deleted or renamed file, a changed `tsconfig.json` or another list of workspace packages affects files that did not change.
   Resolved imports are affected too: a new `utils.ts` takes over from `utils/index.ts`. A missing hash after
-  an aborted scan makes the next one repeat the work. Stat data alone can miss an edit: on NTFS, more than
+  an aborted scan makes the next one repeat the work. Without the version in front of the hash, an update kept the list of an older version, so warnings were missing or not true any more. In a scan that parses
+  a few files, the resolver meets only their configurations: to replace the list would lose the others, and to leave it alone would miss a broken `tsconfig.json` that the first import next to it leads to. Stat data alone can miss an edit: on NTFS, more than
   half of 2,000 quick writes of the same length had the same size, mtime and ctime as the one before.
 - **Rejected alternatives:** hashing the content of all JSON files (a repository can have thousands of data
   files); parsing the importers again; resolving only `unresolved` imports again (misses
   the case above); tracking which paths each lookup tried (the resolver does not tell).
-- **Trade-off:** adding one file to a repository with 30,000 imports takes about 2 s. Changes in what is not
+- **Trade-off:** adding one file to a repository with 30,000 imports takes about 2 s, and the first scan after an update of an older index resolves all imports once too. If the last import that led to a broken configuration is removed, its warning stays until the tree changes. Changes in what is not
   scanned go unnoticed until the tree changes: `node_modules`, for example a package that
   `pnpm install` put there, and ignored files. A `tsconfig.json` can extend a file with another name, for which only
   stat data counts.
