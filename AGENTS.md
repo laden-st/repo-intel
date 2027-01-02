@@ -162,7 +162,7 @@ pnpm --filter @repo-intel/web run dev
 - In a browser, `contracts.ts` sets `jitless: true` for Zod, because its `new Function()` would violate the policy of the page (ADR 31).
 - `Type-only imports` is off by default **in the page only**. The API, the commands and MCP keep their own defaults (ADR 47).
 - With more than 100 indexed files, the page begins with `Start here` and not with the graph. A file opened from there is shown with what is within 1 import of it (ADR 47).
-- The examples in Search are looked for when the view is first opened, with `ftsOnly=true&limit=1`, so that they never load the model (ADR 47).
+- The examples in Search are looked for when the view is first opened, with `limit=1&ftsOnly=true`, so that they never load the model (ADR 47).
 
 ### Package and release
 
@@ -197,11 +197,11 @@ pnpm --filter @repo-intel/web run dev
 
 Details and history are in [docs/PROGRESS.md](docs/PROGRESS.md#open-risks). A failure listed here still has to be looked at, since it can also be a real one.
 
-| Where                                     | What can happen                                                                                                                   |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core/test/isolated.test.ts:234` | A process gets 0.3 s to start, which can be too short if all packages are tested at once. Run core by itself                      |
-| `packages/cli/test/signals.test.ts`       | On a fast macOS runner, the scan of 1,500 files can be over before the signal comes                                               |
-| `packages/core/test/watch.test.ts`        | `rest()` takes 1.2 s of silence for the end of an update. On a busy machine that can be wrong: "1 updates too many"               |
-| `packages/cli/test/crash.test.ts:50`      | Once, the parser ended with `0xC0000005` instead of `0xC00000FD` on Windows. The cause is not known. Do not allow the second code |
-| `pnpm e2e`, Firefox on Linux              | `page.goto` hung in 2 of 56 scenarios with `serve --ui`. The cause is not known                                                   |
-| CI, `macos-latest` (arm64)                | GitHub sometimes has no machine and cancels the check after 15 minutes in the queue. That says nothing about the code             |
+| Where                                     | What can happen                                                                                                                                                                                   |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core/test/isolated.test.ts:234` | A process gets 0.3 s to start, which can be too short if all packages are tested at once. Run core by itself                                                                                      |
+| `packages/cli/test/signals.test.ts`       | On a fast macOS runner, the scan of 1,500 files can be over before the signal comes                                                                                                               |
+| `packages/core/test/watch.test.ts`        | `rest()` takes 1.2 s of silence for the end of an update. On a busy machine that can be wrong: "1 updates too many"                                                                               |
+| `packages/cli/test/crash.test.ts:50`      | Once, the parser ended with `0xC0000005` instead of `0xC00000FD` on Windows. The cause is not known. Do not allow the second code                                                                 |
+| `pnpm e2e`, Firefox on Linux              | `page.goto` hung in 3 of 196 scenarios with `serve --ui` in CI. In the last case the server had answered everything with 200, but the events of the navigation never came. The cause is not known |
+| CI, `macos-latest` (arm64)                | GitHub sometimes has no machine and cancels the check after 15 minutes in the queue. That says nothing about the code                                                                             |
