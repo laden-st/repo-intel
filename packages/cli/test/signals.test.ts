@@ -21,14 +21,15 @@ import { runJson } from "./helpers.ts";
 
 const INTERRUPTED = "Interrupted. What was finished is kept; run the command again to go on\n";
 
-/** Runs `index` until a part of the repository is stored. */
+/** Runs `index` until a part of the repository is stored. There the scan is held. */
 async function startIndex(t: TestContext) {
   const repo = createRepo(t, {});
   writeManyFiles(repo);
   const temporary = createTempDirectory(t);
   const args = ["index", "--repo", repo, "--no-vectors", "--json"];
-  const program = startProgram(t, CLI, args, { TMPDIR: temporary });
+  const program = startProgram(t, CLI, args, { env: { TMPDIR: temporary }, isHeld: true });
   const location = join(repo, ".repo-intel/index.db");
+  await program.waitForHold();
   await waitUntil("something is stored", () => countStored(location) > 0);
   return { repo, temporary, program, location };
 }
@@ -63,14 +64,15 @@ for (const [name, interrupt] of Object.entries(WAYS)) {
   });
 }
 
-/** Runs `watch` until a part of the repository is stored, or all of it if it is small. */
+/** Runs `watch` until a part of a large repository is stored and the scan is held, or all of a small one. */
 async function startWatch(t: TestContext, { isLarge }: { isLarge: boolean }) {
   const repo = createRepo(t, { "a.ts": "export {};\n" });
   if (isLarge) writeManyFiles(repo);
   const temporary = createTempDirectory(t);
   const args = ["watch", "--repo", repo, "--no-vectors", "--json"];
-  const program = startProgram(t, CLI, args, { TMPDIR: temporary });
+  const program = startProgram(t, CLI, args, { env: { TMPDIR: temporary }, isHeld: isLarge });
   const location = join(repo, ".repo-intel/index.db");
+  if (isLarge) await program.waitForHold();
   await waitUntil("something is stored", () => countStored(location) > 0);
   // Not much later it does nothing but wait.
   if (!isLarge) await sleep(1500);
@@ -92,7 +94,7 @@ for (const isLarge of [true, false]) {
         assert.deepEqual(readdirSync(temporary), []);
         if (!isLarge) return;
         const stored = countStored(location);
-        assert.ok(stored < MANY + 1, `${stored} files were stored`);
+        assert.ok(stored > 0 && stored < MANY + 1, `${stored} files were stored`);
         const next = await runJson(IndexResultSchema, "index", "--repo", repo, "--no-vectors");
         assert.deepEqual([next.scan.unchanged, next.scan.indexed], [stored, MANY + 1]);
       });

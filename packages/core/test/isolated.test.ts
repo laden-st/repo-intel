@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -13,6 +13,7 @@ import {
   writeCrashingFile,
   writeRepoFile,
 } from "./helpers.ts";
+import { waitUntil } from "./processes.ts";
 
 const FAKE_CHILD = join(import.meta.dirname, "fake-child.ts");
 const HANGING_CHILD = join(import.meta.dirname, "hanging-child.ts");
@@ -69,6 +70,21 @@ function scanWithHang(
   onCleanup(t, () => delete process.env["HANG_ON"]);
   const time = { fileTimeoutMs: 1000, idleTimeoutMs: 30_000, pollIntervalMs: 50 };
   return scan({ child: HANGING_CHILD, ...time, ...options });
+}
+
+/** Makes a place for temporary files that is for this test alone, and returns it. */
+function useOwnTemporary(t: TestContext): string {
+  const temporary = createTempDirectory(t);
+  const names = ["TEMP", "TMP", "TMPDIR"];
+  const saved = names.map((name) => process.env[name]);
+  for (const name of names) process.env[name] = temporary;
+  onCleanup(t, () => {
+    for (const [i, name] of names.entries()) {
+      if (saved[i] === undefined) delete process.env[name];
+      else process.env[name] = saved[i];
+    }
+  });
+  return temporary;
 }
 
 const entryFor = (path: string, contentHash = "0") =>
@@ -147,17 +163,7 @@ test("a process that ends well without a valid report is an error that says so",
 
 test("an abort stops the child and leaves nothing behind", async (t) => {
   const { scan, errors } = setUp(t);
-  // The place for temporary files, for this test alone.
-  const temporary = createTempDirectory(t);
-  const names = ["TEMP", "TMP", "TMPDIR"];
-  const saved = names.map((name) => process.env[name]);
-  for (const name of names) process.env[name] = temporary;
-  onCleanup(t, () => {
-    for (const [i, name] of names.entries()) {
-      if (saved[i] === undefined) delete process.env[name];
-      else process.env[name] = saved[i];
-    }
-  });
+  const temporary = useOwnTemporary(t);
   const controller = new AbortController();
   const scanning = scanWithFake(
     t,
@@ -233,9 +239,20 @@ test("no file is to blame when the scan stops between files", async (t) => {
 
 test("a journal that cannot be read ends the scan, and not the program", async (t) => {
   const { scan } = setUp(t);
+  const temporary = useOwnTemporary(t);
+  const hasJournal = () =>
+    readdirSync(temporary).some((name) => existsSync(join(temporary, name, "0.jsonl")));
+  // If the journal never comes, nothing else would end the process.
+  const controller = new AbortController();
+  onCleanup(t, () => controller.abort());
+  // The time of the watchdog stands still until the process has started, however long that takes.
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const behavior = { journalAs: "directory", hang: true } as const;
-  const time = { idleTimeoutMs: 300, pollIntervalMs: 50 };
-  await assert.rejects(scanWithFake(t, scan, behavior, time), { code: "EISDIR" });
+  const options = { idleTimeoutMs: 300, pollIntervalMs: 50, signal: controller.signal };
+  await Promise.all([
+    assert.rejects(scanWithFake(t, scan, behavior, options), { code: "EISDIR" }),
+    waitUntil("the journal is there", hasJournal).then(() => t.mock.timers.tick(1000)),
+  ]);
 });
 
 test("a process that ends in several ways at once is judged by the most important one", () => {

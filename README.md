@@ -294,6 +294,7 @@ pnpm --filter @repo-intel/web dev                               # the page, on h
 | `packages/core/test/`                     | Tests; `helpers.ts` copies the fixture, `guard.ts` forbids the network to a process                      |
 | `packages/core/test/git-repo.ts`          | Makes repositories with the real git                                                                     |
 | `packages/core/test/processes.ts`         | Starts programs for tests that send signals; `waitUntil()`                                               |
+| `packages/core/test/hold.ts`              | Holds the process that scans until a signal comes, for the tests that interrupt a scan                   |
 | `packages/core/test/link-cases.ts`        | Links that lead outside, for the tests with the pipe and with `strace`                                   |
 | `fixtures/sample-ts-repo/`                | Small project full of traps, described in its [README](fixtures/sample-ts-repo/README.md)                |
 | `.githooks/pre-commit`                    | Runs `oxlint` and `oxfmt --check` before every commit                                                    |
@@ -361,12 +362,13 @@ the OS refuses to read keep their previous rows. Writes are committed about ever
 connections see a scan in progress.
 
 When any file was added, removed or renamed, or a JSON file such as `tsconfig.json` or `repo-intel.json`, or the
-`pnpm-workspace.yaml` at the root changed, the imports of all other files are resolved again from the
-database, without parsing. The path aliases of a file come from the closest `tsconfig.json` or `jsconfig.json`; in a
-directory with both, the first one counts. One that cannot be loaded is reported in `result.warnings`, provided
-that a file with imports depends on it. This includes one that leads out of the repository through `extends` or
-`references`. Its directory then has no path aliases; those of a directory above do not apply. The file that
-declares the packages of a monorepo is reported too if it cannot be understood.
+`pnpm-workspace.yaml` at the root changed, or the last scan had another `INDEXER_VERSION`, the imports of all
+files that this scan did not parse are resolved again from the database. The path aliases of a file come from
+the closest `tsconfig.json` or `jsconfig.json`; in a directory with both, the first one counts. One that cannot
+be loaded is reported in `result.warnings`, provided that a file with imports depends on it. This includes one
+that leads out of the repository through `extends` or `references`. Its directory then has no path aliases;
+those of a directory above do not apply. The file that declares the packages of a monorepo is reported too if it
+cannot be understood.
 
 ### What is never indexed
 

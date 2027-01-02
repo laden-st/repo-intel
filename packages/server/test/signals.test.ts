@@ -14,26 +14,29 @@ import {
   startProgram,
   waitUntil,
   writeManyFiles,
+  type ProgramOptions,
 } from "../../core/test/processes.ts";
 import { copyIndexedFixture } from "../../mcp/test/helpers.ts";
 import { errorOf, send } from "./helpers.ts";
 
-async function startServer(t: TestContext) {
+async function startServer(t: TestContext, options: ProgramOptions = {}) {
   const repo = copyIndexedFixture(t);
   const args = ["serve", "--repo", repo, "--port", "0", "--no-vectors"];
-  const program = startProgram(t, CLI, args);
+  const program = startProgram(t, CLI, args, options);
   await waitUntil("the address is printed", () => program.written().endsWith("\n"));
   const port = Number(new URL(program.written().trim()).port);
   return { repo, program, port };
 }
 
-/** Starts a reindex that takes some seconds, and waits until a part of it is stored. */
-async function startReindex({ repo, port }: { repo: string; port: number }) {
+/** Starts a server and a reindex, and waits until a part of it is stored. There the scan is held. */
+async function startReindex(t: TestContext) {
+  const { repo, program, port } = await startServer(t, { isHeld: true });
   writeManyFiles(repo);
   const location = join(repo, ".repo-intel/index.db");
   const answer = send({ port }, "/api/reindex", { method: "POST" }).catch((error: Error) => error);
+  await program.waitForHold();
   await waitUntil("something is stored", () => countStored(location, "src/many/") > 0);
-  return { answer, location };
+  return { repo, program, answer, location };
 }
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -48,8 +51,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 
   test(`${signal} ends a running reindex as well`, SIGNAL_TEST, async (t) => {
-    const { repo, program, port } = await startServer(t);
-    const { answer, location } = await startReindex({ repo, port });
+    const { repo, program, answer, location } = await startReindex(t);
     if (signal === "SIGINT") program.killGroup(signal);
     else program.kill(signal);
     assert.deepEqual(await program.exited, { code: 0, signal: null });
@@ -65,8 +67,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 
   test(`${signal} after SIGINT does not wait for a reindex`, SIGNAL_TEST, async (t) => {
-    const { repo, program, port } = await startServer(t);
-    const { answer } = await startReindex({ repo, port });
+    const { program, answer } = await startReindex(t);
     // It cannot end now, like one that is stuck in the system.
     const scanner = findScanner(program);
     process.kill(scanner, "SIGSTOP");

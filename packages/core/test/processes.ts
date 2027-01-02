@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import type { TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 
 import { Database } from "../src/index.ts";
-import { GUARD, writeRepoFile } from "./helpers.ts";
+import { createTempDirectory, GUARD, writeRepoFile } from "./helpers.ts";
 
 /** For every test that sends one. If a program does not end, its test must. */
 export const SIGNAL_TEST = {
@@ -17,6 +19,8 @@ export const SIGNAL_TEST = {
 };
 
 const DEADLINE_MS = 20_000;
+
+const HOLD = pathToFileURL(join(import.meta.dirname, "hold.ts")).href;
 
 export interface Ending {
   code: number | null;
@@ -37,6 +41,14 @@ export interface Program {
   killGroup(signal: NodeJS.Signals): void;
   /** Whether it, or something that it has started, is still there. */
   hasProcesses(): boolean;
+  /** Waits until `hold.ts` holds the process that scans. Only with `isHeld`. */
+  waitForHold(): Promise<void>;
+}
+
+export interface ProgramOptions {
+  env?: Record<string, string>;
+  /** Makes a scan of `writeManyFiles()` stop in the middle and wait for a signal, see `hold.ts`. */
+  isHeld?: boolean;
 }
 
 /** Starts a program of this repository without network, in a process group of its own. */
@@ -44,12 +56,19 @@ export function startProgram(
   t: TestContext,
   main: string,
   args: readonly string[],
-  env: Record<string, string> = {},
+  { env = {}, isHeld = false }: ProgramOptions = {},
 ): Program {
+  const marker = isHeld ? join(createTempDirectory(t), "held") : undefined;
+  const imports = marker ? [GUARD, HOLD] : [GUARD];
   const child = spawn(process.execPath, [main, ...args], {
     detached: true,
     stdio: "pipe",
-    env: { ...process.env, ...env, NODE_OPTIONS: `--import=${GUARD}` },
+    env: {
+      ...process.env,
+      ...env,
+      NODE_OPTIONS: imports.map((url) => `--import=${url}`).join(" "),
+      ...(marker && { REPO_INTEL_HOLD_MARKER: marker }),
+    },
   });
   const { pid } = child;
   assert.ok(pid);
@@ -78,6 +97,10 @@ export function startProgram(
     kill: (signal) => void child.kill(signal),
     killGroup: (signal) => void killGroup(signal),
     hasProcesses: () => killGroup(0),
+    async waitForHold() {
+      assert.ok(marker, "The program was started without isHeld");
+      await waitUntil("the scan is held", () => existsSync(marker));
+    },
   };
 }
 
@@ -99,7 +122,7 @@ export function findScanner({ pid }: Pick<Program, "pid">): number {
   return scanner;
 }
 
-/** So many files that a scan is not over when a signal gets there: it takes about 2 s. */
+/** Many more than `hold.ts` lets a scan store, so that an interrupted one is easy to tell. */
 export const MANY = 1500;
 
 export function writeManyFiles(repo: string): void {

@@ -5,7 +5,7 @@ import type { Database } from "./sqlite.ts";
 
 /** Facts about the index as a whole, kept in `index_state`. */
 export type StateKey =
-  /** The tree that all stored import targets were resolved against. */
+  /** `INDEXER_VERSION:` and the tree that all stored import targets were resolved against. */
   | "tree_state"
   | "broken_configs"
   /** What produced the vectors in `chunks_vec`. */
